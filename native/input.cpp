@@ -716,7 +716,10 @@ void PadBind(size_t action, const std::string& source) {
                     wanted.kind == 't' &&
                     LogicalTriggerCode(previous) == wanted.index;
 
-                if (same_raw || same_trigger ||
+                const bool same_logical_key =
+                    wanted.kind == 'l' && LooseCode(previous) == wanted.index;
+
+                if (same_raw || same_trigger || same_logical_key ||
                     (!previous.kind && displaced[a]))
                     g_pad_binds[a] = Source{'u'};
             }
@@ -776,6 +779,15 @@ std::string PressedPadInput() {
             pad ? SDL_GetGamepadJoystick(pad) : nullptr;
         if (!joy) continue;
 
+        Pad physical{};
+        Read(pad, physical);
+        // Prefer portable gamepad positions over backend-specific button numbers.
+        for (int code = 0; code < 24; ++code) {
+            if (code == 4 || code == 5) continue; // logical triggers are handled above
+            if (LogicalValue(physical, code) > (code >= 16 ? 0.60f : 0.5f))
+                return SourceText({'l', code});
+        }
+
         for (int i = 0; i < SDL_GetNumJoystickButtons(joy); ++i)
             if (SDL_GetJoystickButton(joy, i))
                 return SourceText({'b', i});
@@ -784,12 +796,6 @@ std::string PressedPadInput() {
             for (const HatDir& d : kHatDirs)
                 if (SDL_GetJoystickHat(joy, i) & d.bit)
                     return SourceText({'h', i, d.bit});
-
-        Pad physical{};
-        Read(pad, physical);
-        for (int code = 16; code < 24; ++code)
-            if (LogicalValue(physical, code) > 0.60f)
-                return SourceText({'l', code});
 
         for (int i = 0; i < SDL_GetNumJoystickAxes(joy); ++i) {
             Sint16 rest = 0;
@@ -819,9 +825,13 @@ std::string PressedPadInput() {
         if (g_loose.hx > 0.5f) return SourceText({'l', 11});
     }
 
-    for (int code = 0; code < kLooseCodes; ++code)
-        if (g_loose.keys[size_t(code)])
-            return SourceText({'k', code});
+    for (int code = 0; code < kLooseCodes; ++code) {
+        if (!g_loose.keys[size_t(code)]) continue;
+        const int logical = LooseCode(Source{'k', code});
+        if (logical >= 0 && logical != 4 && logical != 5)
+            return SourceText({'l', logical});
+        return SourceText({'k', code});
+    }
 
     return {};
 }
