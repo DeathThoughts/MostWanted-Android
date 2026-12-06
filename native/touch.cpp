@@ -1499,14 +1499,23 @@ void Apply(int port, input::Pad& pad) {
     constexpr float kWheelReturn = 0.6f;
     if (!g_wheel_held) g_wheel_turn = std::fabs(g_wheel_turn) < 1.0f ? 0.0f : g_wheel_turn * kWheelReturn;
     if (g_steering == Steering::Wheel) steer += g_wheel_turn / kWheelLock;
-    if (g_steering == Steering::Tilt && !FeMenu() && !app::MenuOpen() && !Cinematic()) steer += gyro::Steer();
+    // A physical pad was the last input: don't let idle touch/gyro steering
+    // overwrite it. Switching back to touch remains possible on the next touch.
+    const bool touch_active = input::g_touch.load();
+    if (touch_active && g_steering == Steering::Tilt && !FeMenu() &&
+        !app::MenuOpen() && !Cinematic()) steer += gyro::Steer();
     float sx = std::clamp(g_stick_x + steer, -1.0f, 1.0f);
-    if (sx || g_stick_y) {
+    constexpr int kPhysicalDeadzone = 4096;
+    auto physical = [](int16_t x, int16_t y) {
+        return std::abs(int(x)) > kPhysicalDeadzone ||
+               std::abs(int(y)) > kPhysicalDeadzone;
+    };
+    if (touch_active && !physical(pad.lx, pad.ly) && (sx || g_stick_y)) {
         used = true;
         pad.lx = int16_t(sx * 32767.0f);
         pad.ly = int16_t(std::clamp(g_stick_y, -1.0f, 1.0f) * 32767.0f);
     }
-    if (g_rstick_x || g_rstick_y) {
+    if (touch_active && !physical(pad.rx, pad.ry) && (g_rstick_x || g_rstick_y)) {
         used = true;
         pad.rx = int16_t(std::clamp(g_rstick_x, -1.0f, 1.0f) * 32767.0f);
         pad.ry = int16_t(std::clamp(g_rstick_y, -1.0f, 1.0f) * 32767.0f);
