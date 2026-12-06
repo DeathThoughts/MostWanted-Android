@@ -96,6 +96,11 @@ constexpr HatDir kHatDirs[] = {{SDL_HAT_UP, "up"}, {SDL_HAT_DOWN, "down"}, {SDL_
 Source ParseSource(const std::string& text) {
     if (text == "trigger left") return Source{'t', 5};
     if (text == "trigger right") return Source{'t', 4};
+    int logical = -1;
+    char extra = 0;
+    if (std::sscanf(text.c_str(), "logical %d%c", &logical, &extra) == 1 &&
+        logical >= 0 && logical < 24)
+        return Source{'l', logical};
     Source s;
     if (text == "unbound") return Source{'u'};
     char word[8] = "", sign = 0;
@@ -113,6 +118,7 @@ Source ParseSource(const std::string& text) {
 std::string SourceText(const Source& s) {
     if (s.kind == 't')
         return s.index == 5 ? "trigger left" : "trigger right";
+    if (s.kind == 'l') return "logical " + std::to_string(s.index);
     if (s.kind == 'u') return "unbound";
     char text[32] = "";
     if (s.kind == 'b') std::snprintf(text, sizeof(text), "button %d", s.index);
@@ -433,6 +439,16 @@ float LogicalTriggerValue(SDL_Gamepad* pad, int code, bool loose) {
     return std::clamp(value, 0.0f, 1.0f);
 }
 
+// Read the standardized Xbox-pad state, independent of raw SDL indexes.
+float LogicalValue(const Pad& p, int code) {
+    if (code < 0 || code >= 24) return 0;
+    if (code < kFirstBit) return float(p.analog[code]) / 255.0f;
+    if (code < kFirstStick) return (p.buttons & (1u << (code - kFirstBit))) ? 1.0f : 0.0f;
+    const float v = code < 18 ? p.ly : code < 20 ? p.lx : code < 22 ? p.ry : p.rx;
+    const bool positive = code == 16 || code == 19 || code == 20 || code == 23;
+    return std::clamp((positive ? v / 32767.0f : -v / 32768.0f), 0.0f, 1.0f);
+}
+
 // Called while g_lock is held, after default SDL/loose inputs are merged.
 void ApplyBinds(SDL_Gamepad* pad, Pad& p,
                 const PadBinds& binds, bool loose) {
@@ -440,6 +456,7 @@ void ApplyBinds(SDL_Gamepad* pad, Pad& p,
     SDL_GamepadBinding** list =
         pad ? SDL_GetGamepadBindings(pad, &count) : nullptr;
 
+    const Pad physical = p; // capture before any destination or source is cleared
     // An override removes the destination's old default input.
     for (size_t a = 0; a < kPadCount; ++a)
         if (binds[a].kind) Clear(p, kPadActions[a].code);
@@ -447,7 +464,7 @@ void ApplyBinds(SDL_Gamepad* pad, Pad& p,
     // A claimed physical input stops pressing its original action.
     for (const Source& source : binds) {
         if (!source.kind || source.kind == 'u') continue;
-        if (source.kind == 't') {
+        if (source.kind == 't' || source.kind == 'l') {
             Clear(p, source.index);
         } else if (source.kind == 'k') {
             if (loose) Clear(p, LooseCode(source));
@@ -465,7 +482,9 @@ void ApplyBinds(SDL_Gamepad* pad, Pad& p,
     for (size_t a = 0; a < kPadCount; ++a) {
         const Source& source = binds[a];
         float value = 0;
-        if (source.kind == 't') {
+        if (source.kind == 'l') {
+            value = LogicalValue(physical, source.index);
+        } else if (source.kind == 't') {
             value = LogicalTriggerValue(pad, source.index, loose);
         } else if (source.kind == 'k') {
             if (loose && source.index >= 0 &&
@@ -598,6 +617,7 @@ std::string KeyName(int code) {
 // an input's name: what the first controller's mapping makes it, else its number; under g_lock
 std::string SourceName(const Source& s) {
     if (s.kind == 't') return s.index == 5 ? "L2" : "R2";
+    if (s.kind == 'l') return kCodeNames[s.index];
     if (s.kind == 'u') return "UNBOUND";
     if (s.kind == 'k') return KeyName(s.index);
     for (SDL_Gamepad* pad : g_pads) {
@@ -657,7 +677,7 @@ void PadBind(size_t action, const std::string& source) {
 
         std::array<bool, kPadCount> displaced{};
         const int default_code =
-            wanted.kind == 't' ? wanted.index : LooseCode(wanted);
+            (wanted.kind == 't' || wanted.kind == 'l') ? wanted.index : LooseCode(wanted);
 
         for (size_t a = 0; a < kPadCount; ++a)
             displaced[a] = kPadActions[a].code == default_code;
@@ -765,6 +785,12 @@ std::string PressedPadInput() {
                 if (SDL_GetJoystickHat(joy, i) & d.bit)
                     return SourceText({'h', i, d.bit});
 
+        Pad physical{};
+        Read(pad, physical);
+        for (int code = 16; code < 24; ++code)
+            if (LogicalValue(physical, code) > 0.60f)
+                return SourceText({'l', code});
+
         for (int i = 0; i < SDL_GetNumJoystickAxes(joy); ++i) {
             Sint16 rest = 0;
             SDL_GetJoystickAxisInitialState(joy, i, &rest);
@@ -775,6 +801,22 @@ std::string PressedPadInput() {
             if (std::abs(moved) > 20000 && std::abs(value) > 20000)
                 return SourceText({'a', i, moved > 0 ? 1 : -1});
         }
+    }
+
+    // Android fallback axes must remain bindable without a recognized SDL joystick.
+    if (g_loose.seen) {
+        Pad physical{};
+        physical.lx = Axis(g_loose.lx);
+        physical.ly = Axis(-g_loose.ly);
+        physical.rx = Axis(g_loose.rx);
+        physical.ry = Axis(-g_loose.ry);
+        for (int code = 16; code < 24; ++code)
+            if (LogicalValue(physical, code) > 0.60f)
+                return SourceText({'l', code});
+        if (g_loose.hy < -0.5f) return SourceText({'l', 8});
+        if (g_loose.hy > 0.5f) return SourceText({'l', 9});
+        if (g_loose.hx < -0.5f) return SourceText({'l', 10});
+        if (g_loose.hx > 0.5f) return SourceText({'l', 11});
     }
 
     for (int code = 0; code < kLooseCodes; ++code)
