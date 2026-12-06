@@ -253,7 +253,7 @@ enum RowId { kRenderResolution, kMaxFps, kVsync, kFpsCounter, kAniso, kAudioOutp
              kReflections, kParticles, kRain, kRainDrops, kShadows, kRoadReflections,
              kCheatNos, kCheatSpeedbreaker, kCheatCash, kCheatNoPolice, kCheatUnlockAll,
              kSkipMovies, kYellowTint, kNightMode, kMotionBlur, kShaderPreload, kCheatDragShift, kCheatNoTraffic,
-             kTexturePacks, kTextureResolution };
+             kTexturePacks, kTextureResolution, kForceSubtitles };
 
 using rows::Kind;
 using rows::Row;
@@ -305,6 +305,7 @@ constexpr Row kGeneralRows[] = {
     {Kind::Value, kLanguage, "LANGUAGE"},
     {Kind::Value, kAudioOutput, "AUDIO OUTPUT"},
     {Kind::Value, kSkipMovies, "SKIP MOVIES"},
+    {Kind::Value, kForceSubtitles, "FORCE SUBTITLES"},
 };
 
 // the panel's alone: the game's options menu (src/game/options_menu.cpp) shows no section of it
@@ -393,6 +394,7 @@ bool* ToggleFlag(Settings& s, int id) {
         case kCheatDragShift: return &o.cheat_drag_shift;
         case kCheatNoTraffic: return &o.cheat_no_traffic;
         case kSkipMovies: return &o.skip_movies;
+        case kForceSubtitles: return &o.force_subtitles;
         default: return nullptr;
     }
 }

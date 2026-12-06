@@ -766,6 +766,22 @@ X86_FUNC(sub_002C020F) {
     __imp__sub_002C020F(ctx, base);
 }
 
+// Force Show Subtitles (Extra Options equivalent for Xbox Black Edition).
+// The getter at 0x124AF0 returns the flag at 0x430E68. Three callers use it to
+// gate the native SUBTITLES resource loader at 0xEB760. Override only those
+// calls, not the global flag or any unrelated language-dependent logic.
+// Original JZ gates: 0x102EAE, 0x10D2DE, 0x10D689.
+X86_EXTERN_FUNC(__imp__sub_00124AF0);
+X86_FUNC(sub_00124AF0) {
+    const uint32_t caller = kernel::R32(ctx.esp);
+    __imp__sub_00124AF0(ctx, base);
+    if (game::Opt().force_subtitles &&
+        (caller == 0x102EA5 || caller == 0x10D2D7 || caller == 0x10D680)) {
+        ctx.eax = 1;
+        LOGR("subtitles: forced for movie loader (caller %08X)", caller);
+    }
+}
+
 namespace app {
 
 // the console's XC_LANGUAGE the game reads at boot: English, for Indonesian too, which the disc lacks
