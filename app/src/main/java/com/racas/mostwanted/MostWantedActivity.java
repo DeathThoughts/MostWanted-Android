@@ -82,8 +82,8 @@ public class MostWantedActivity extends SDLActivity {
                                                float hy);
     private static native void nativeLooseRelease();
 
-    private static boolean loose(InputEvent e, int sources) {
-        return !mBrokenLibraries && (e.getSource() & sources) != 0
+    private static boolean loose(InputEvent e) {
+        return !mBrokenLibraries
                 && !SDLControllerManager.isDeviceSDLJoystick(e.getDeviceId());
     }
 
@@ -91,7 +91,11 @@ public class MostWantedActivity extends SDLActivity {
     public boolean dispatchKeyEvent(KeyEvent e) {
         boolean pad = KeyEvent.isGamepadButton(e.getKeyCode()) || (e.getKeyCode() >= KeyEvent.KEYCODE_DPAD_UP
                 && e.getKeyCode() <= KeyEvent.KEYCODE_DPAD_RIGHT);
-        if (pad && loose(e, InputDevice.SOURCE_GAMEPAD | InputDevice.SOURCE_JOYSTICK)) {
+        // Input source masks share class bits: test complete sources, not
+        // an arbitrary overlap (which can mistake a keyboard for a gamepad).
+        if (pad && (e.isFromSource(InputDevice.SOURCE_GAMEPAD)
+                || e.isFromSource(InputDevice.SOURCE_JOYSTICK)
+                || e.isFromSource(InputDevice.SOURCE_DPAD)) && loose(e)) {
             if (e.getRepeatCount() == 0) nativeLooseKey(e.getKeyCode(), e.getAction() == KeyEvent.ACTION_DOWN);
             return true;
         }
@@ -100,7 +104,8 @@ public class MostWantedActivity extends SDLActivity {
 
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent e) {
-        if (loose(e, InputDevice.SOURCE_JOYSTICK) && e.getActionMasked() == MotionEvent.ACTION_MOVE) {
+        if (e.isFromSource(InputDevice.SOURCE_JOYSTICK) && loose(e)
+                && e.getActionMasked() == MotionEvent.ACTION_MOVE) {
             // the right stick on Z and RZ, the triggers on LTRIGGER and RTRIGGER or BRAKE and GAS, as Android has them
             nativeLooseAxes(e.getAxisValue(MotionEvent.AXIS_X), e.getAxisValue(MotionEvent.AXIS_Y),
                     e.getAxisValue(MotionEvent.AXIS_Z), e.getAxisValue(MotionEvent.AXIS_RZ),
