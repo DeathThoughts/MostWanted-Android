@@ -14,6 +14,10 @@
 //            \t event_id=<event> \t category=police|calls|gameplay \t channel=<radio|bullhorn|...>
 // every key optional. A speaker's name and colour come from MostWanted/subtitles/speakers.tsv (id \t name \t #RRGGBB),
 // over the built-in palette (kDefaultSpeakers), so new characters and colours need no new APK.
+// Subtitle packs: the Mods Loader (SubtitlePacks.java) installs each pack, an archive of tables, speakers.tsv and a
+// subtitlepack.json, into a folder of its own, MostWanted/subtitles/<pack>/. Sources() orders the folders: the packs by
+// name, then the loose files of MostWanted/subtitles itself, so a file the player puts there by hand wins. A later
+// table for the same bank (bank_size) replaces an earlier one; a later speakers.tsv adds to and overrides the earlier.
 // Only this header's logic is here, without the kernel or ImGui, so that tools/tests/speech_subtitles_test.cpp can
 // check it on any host.
 #pragma once
@@ -23,6 +27,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -480,6 +485,38 @@ private:
 
     std::deque<Channel> channels_;
 };
+
+}  // namespace speech
+
+namespace speech {
+
+// the folders the tables and palettes come from, in the order they apply: root's sub folders by name (not those
+// starting with '.', a pack the Mods Loader is still writing), then root itself. Empty if root is not there
+inline std::vector<std::filesystem::path> Sources(const std::filesystem::path& root) {
+    std::vector<std::filesystem::path> out;
+    std::error_code ec;
+    if (!std::filesystem::is_directory(root, ec)) return out;
+    for (auto& e : std::filesystem::directory_iterator(root, ec)) {
+        std::string name = e.path().filename().string();
+        if (!name.empty() && name[0] != '.' && e.is_directory(ec)) out.push_back(e.path());
+    }
+    std::sort(out.begin(), out.end());
+    out.push_back(root);
+    return out;
+}
+
+// a source's tables: its *.tsv files but the palette, by name
+inline std::vector<std::filesystem::path> TableFiles(const std::filesystem::path& dir, std::string_view palette) {
+    std::vector<std::filesystem::path> out;
+    std::error_code ec;
+    for (auto& e : std::filesystem::directory_iterator(dir, ec)) {
+        std::string name = e.path().filename().string();
+        if (e.is_regular_file(ec) && name.size() > 4 && name.compare(name.size() - 4, 4, ".tsv") == 0 && name != palette)
+            out.push_back(e.path());
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
 
 }  // namespace speech
 

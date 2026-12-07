@@ -187,9 +187,31 @@ static void Real(const char* table_path, const char* bank_path) {
     std::printf("%zu lines, %zu with text\n", t.lines().size(), with_text);
 }
 
+// the order packs and loose files apply in: packs by name, a pack still being written left out, root last
+static void Folders() {
+    namespace fs = std::filesystem;
+    fs::path root = fs::temp_directory_path() / "speech_sources_test";
+    fs::remove_all(root);
+    CHECK(speech::Sources(root).empty());
+    fs::create_directories(root / "b_pack");
+    fs::create_directories(root / "a_pack");
+    fs::create_directories(root / ".new_c_pack");
+    for (auto f : {"a_pack/z.tsv", "a_pack/a.tsv", "a_pack/speakers.tsv", "a_pack/readme.txt", "loose.tsv"})
+        std::ofstream(root / f) << "#x v1 bank_size=1\n";
+    auto s = speech::Sources(root);
+    CHECK(s.size() == 3 && s[0] == root / "a_pack" && s[1] == root / "b_pack" && s[2] == root);
+    auto t = speech::TableFiles(root / "a_pack", "speakers.tsv");
+    CHECK(t.size() == 2 && t[0].filename() == "a.tsv" && t[1].filename() == "z.tsv");
+    t = speech::TableFiles(root, "speakers.tsv");
+    CHECK(t.size() == 1 && t[0].filename() == "loose.tsv");
+    CHECK(speech::TableFiles(root / "b_pack", "speakers.tsv").empty());
+    fs::remove_all(root);
+}
+
 int main(int argc, char** argv) {
     Synthetic();
     Speakers();
+    Folders();
     if (argc == 3) Real(argv[1], argv[2]);
     std::printf(g_fail ? "%d failures\n" : "all passed\n", g_fail);
     return g_fail != 0;

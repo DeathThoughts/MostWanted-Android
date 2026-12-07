@@ -117,10 +117,10 @@ final class ModArchive {
         spool.delete();
     }
 
-    // a car's files, and a texture pack's (TexturePacks): its json, and its images shrunk as they come, an archive of
-    // them often more than the cache would hold as they are
+    // a car's files, a texture pack's (TexturePacks): its json, and its images shrunk as they come, an archive of
+    // them often more than the cache would hold as they are; and a subtitle pack's tables (SubtitlePacks)
     private static boolean wanted(String name) {
-        return CarConverter.wanted(name) || TexturePacks.wanted(name);
+        return CarConverter.wanted(name) || TexturePacks.wanted(name) || SubtitlePacks.wanted(name);
     }
 
     private static void save(Map<String, File> out, File spool, String name, byte[] data, long[] total) throws IOException {

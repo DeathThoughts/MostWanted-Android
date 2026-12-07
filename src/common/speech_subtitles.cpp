@@ -80,27 +80,35 @@ void Setup(const std::string& archive_path) {
         g_state = 2;
         return;
     }
-    std::error_code ec;
-    std::vector<std::filesystem::path> files;
-    for (auto& e : std::filesystem::directory_iterator(SubtitleDir(), ec)) {
-        std::string name = e.path().filename().string();
-        if (name.size() > 4 && name.compare(name.size() - 4, 4, ".tsv") == 0 && name != kSpeakersName)
-            files.push_back(e.path());
+    // every source's tables, a later one for the same bank in place of the earlier (speech::Sources)
+    std::vector<Bank> found;
+    for (auto& source : speech::Sources(SubtitleDir())) {
+        for (auto& path : speech::TableFiles(source, kSpeakersName)) {
+            Bank b;
+            b.file = (source == SubtitleDir() ? std::string() : source.filename().string() + "/") + path.filename().string();
+            std::string error;
+            if (!b.table.Parse(ReadText(path), &error)) {
+                LOGR("speech: table %s rejected (%s)", b.file.c_str(), error.c_str());
+                continue;
+            }
+            if (!speech::FindBySize(dir.data(), dir.size(), b.table.bank_size(), &b.place)) {
+                LOGR("speech: %s: no single file of %llu bytes in %s (another language's bank?)", b.file.c_str(),
+                     (unsigned long long)b.table.bank_size(), zdir.c_str());
+                continue;
+            }
+            auto same = std::find_if(found.begin(), found.end(),
+                                     [&](const Bank& x) { return x.table.bank_size() == b.table.bank_size(); });
+            if (same != found.end()) {
+                LOGR("speech: %s replaces %s", b.file.c_str(), same->file.c_str());
+                *same = std::move(b);
+            } else {
+                found.push_back(std::move(b));
+            }
+        }
+        std::string pal = ReadText(source / kSpeakersName);
+        if (!pal.empty()) LOGR("speech: %zu speakers from %s", g_speakers.Parse(pal), (source / kSpeakersName).c_str());
     }
-    std::sort(files.begin(), files.end());
-    for (auto& path : files) {
-        Bank b;
-        b.file = path.filename().string();
-        std::string error;
-        if (!b.table.Parse(ReadText(path), &error)) {
-            LOGR("speech: table %s rejected (%s)", b.file.c_str(), error.c_str());
-            continue;
-        }
-        if (!speech::FindBySize(dir.data(), dir.size(), b.table.bank_size(), &b.place)) {
-            LOGR("speech: %s: no single file of %llu bytes in %s (another language's bank?)", b.file.c_str(),
-                 (unsigned long long)b.table.bank_size(), zdir.c_str());
-            continue;
-        }
+    for (auto& b : found) {
         g_banks.push_back(std::move(b));
         g_banks.back().matcher = speech::Matcher(&g_banks.back().table);
     }
@@ -109,8 +117,6 @@ void Setup(const std::string& archive_path) {
         g_state = 2;
         return;
     }
-    std::string pal = ReadText(SubtitleDir() / kSpeakersName);
-    if (!pal.empty()) LOGR("speech: %zu speakers from %s", g_speakers.Parse(pal), kSpeakersName);
     for (auto& b : g_banks) {
         size_t shown = 0, named = 0;
         for (auto& l : b.table.lines()) {

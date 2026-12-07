@@ -40,6 +40,11 @@ final class ModInstaller {
     }
 
     // where the game is, in the order native/game_files.cpp looks: the extracted files before an image in each folder
+    // the speech subtitles' folder the game reads (src/common/speech_subtitles.cpp), a subtitle pack a folder in it
+    static File subtitlesDir() {
+        return new File(new File(Environment.getExternalStorageDirectory(), MostWantedActivity.SHARED), "subtitles");
+    }
+
     static File findGame(Context context) {
         List<File> folders = new ArrayList<>();
         File shared = new File(Environment.getExternalStorageDirectory(), MostWantedActivity.SHARED);
@@ -122,6 +127,12 @@ final class ModInstaller {
         Map<String, File> files = ModArchive.read(archive, spool, log);
         List<String> paths = CarConverter.carPaths(files.keySet());
         Installed result = new Installed();
+        // a subtitle pack (SubtitlePacks): a folder the game reads as it starts, no game file touched
+        if (SubtitlePacks.isPack(files)) {
+            String name = SubtitlePacks.install(subtitlesDir(), files, pageTitle, log, keepExisting, result.skipped);
+            if (name != null) result.done.add(name);
+            if (paths.isEmpty() && TexturePacks.packPaths(files.keySet()).isEmpty()) return result;
+        }
         // texture packs (TexturePacks), each a folder of its own; the cars' files are not touched by them
         if (!TexturePacks.packPaths(files.keySet()).isEmpty()) {
             result.done.addAll(TexturePacks.install(context, files, log, keepExisting, result.skipped));
