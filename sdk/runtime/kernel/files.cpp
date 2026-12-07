@@ -477,6 +477,16 @@ static uint64_t Offset(File& f, uint32_t off) {
     return o >= 0 ? uint64_t(o) : f.pos;
 }
 
+}  // namespace kernel
+
+namespace app {
+// each completed read of a guest file: path, offset, bytes read and the bytes (null for a scatter read); a game's
+// host replaces this
+__attribute__((weak)) void OnGuestFileRead(const std::string&, uint64_t, uint32_t, const uint8_t*) {}
+}  // namespace app
+
+namespace kernel {
+
 // pages is the FILE_SEGMENT_ELEMENT array for scatter and gather, 0 for one buffer
 static uint32_t Transfer(const Args& a, bool write, uint32_t pages) {
     uint32_t h = a[0], event = a[1], apc = a[2], apc_ctx = a[3], iosb = a[4], buf = a[5], len = a[6], off = a[7];
@@ -498,6 +508,8 @@ static uint32_t Transfer(const Args& a, bool write, uint32_t pages) {
         if (done < chunk) break;
     }
     f->pos = pos + n;
+    // the host's look at what the game reads (src/common/speech_subtitles.cpp), still inside the file's lock
+    if (!write && n) app::OnGuestFileRead(f->xbox, pos, n, pages ? nullptr : static_cast<const uint8_t*>(HostPtr(buf)));
     if (write && n < len) return Finish(*f, 0xC000007F, n, event, apc, apc_ctx, iosb);  // disk full
     if (!write && len && !n) return Finish(*f, kEndOfFile, 0, event, apc, apc_ctx, iosb);
     return Finish(*f, kSuccess, n, event, apc, apc_ctx, iosb);

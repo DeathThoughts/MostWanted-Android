@@ -58,6 +58,7 @@ struct Options {
     bool cheat_no_traffic = false;    // no traffic cars, src/game/game.cpp
     bool cheat_drag_shift = false;    // the gears shift by themselves in drag races, from the next race
     bool force_subtitles = true;     // enable movie subtitles regardless of the disc language
+    bool police_subtitles = true;    // cop radio subtitles from a transcript table, src/common/speech_subtitles.cpp
     bool skip_movies = false;         // the movies end as they start, src/game/game.cpp
     uint32_t audio_output = 0;  // audio::kOutputAuto, kOutputStereo, kOutputSurround or kOutputMono
     std::string language = "int";  // one of kLanguages

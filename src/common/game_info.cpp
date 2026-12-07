@@ -118,6 +118,7 @@ const app::GameInfo app::kGame = {
                 {"cheat_drag_shift", &game::Opt().cheat_drag_shift, nullptr},
                 {"cheat_no_traffic", &game::Opt().cheat_no_traffic, nullptr},
                 {"force_subtitles", &game::Opt().force_subtitles, nullptr},
+                {"police_subtitles", &game::Opt().police_subtitles, nullptr},
                 {"skip_movies", &game::Opt().skip_movies, nullptr},
                 {"fps_usage", &game::Opt().fps_usage, nullptr},
                 {"fps_temps", &game::Opt().fps_temps, nullptr},

@@ -25,6 +25,7 @@
 #include "common/music.h"
 #include "common/options.h"
 #include "common/pad_binds.h"
+#include "common/speech_subtitles.h"
 #include "common/texture_packs.h"
 #include "common/translations.h"
 
@@ -253,7 +254,7 @@ enum RowId { kRenderResolution, kMaxFps, kVsync, kFpsCounter, kAniso, kAudioOutp
              kReflections, kParticles, kRain, kRainDrops, kShadows, kRoadReflections,
              kCheatNos, kCheatSpeedbreaker, kCheatCash, kCheatNoPolice, kCheatUnlockAll,
              kSkipMovies, kYellowTint, kNightMode, kMotionBlur, kShaderPreload, kCheatDragShift, kCheatNoTraffic,
-             kTexturePacks, kTextureResolution, kForceSubtitles };
+             kTexturePacks, kTextureResolution, kForceSubtitles, kPoliceSubtitles };
 
 using rows::Kind;
 using rows::Row;
@@ -306,6 +307,7 @@ constexpr Row kGeneralRows[] = {
     {Kind::Value, kAudioOutput, "AUDIO OUTPUT"},
     {Kind::Value, kSkipMovies, "SKIP MOVIES"},
     {Kind::Value, kForceSubtitles, "FORCE SUBTITLES"},
+    {Kind::Value, kPoliceSubtitles, "POLICE RADIO SUBTITLES"},
 };
 
 // the panel's alone: the game's options menu (src/game/options_menu.cpp) shows no section of it
@@ -395,6 +397,7 @@ bool* ToggleFlag(Settings& s, int id) {
         case kCheatNoTraffic: return &o.cheat_no_traffic;
         case kSkipMovies: return &o.skip_movies;
         case kForceSubtitles: return &o.force_subtitles;
+        case kPoliceSubtitles: return &o.police_subtitles;
         default: return nullptr;
     }
 }
@@ -1185,6 +1188,7 @@ void DrawUi(double fps) {
     DrawFpsCounter(fps);
     game::DrawCinematicHud();
     game::DrawReplayHud();
+    DrawSpeechSubtitles();
     ImGuiIO& io = ImGui::GetIO();
     if (MenuOpen()) io.ConfigFlags &= ~ImGuiConfigFlags_NoMouseCursorChange;
     else io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
