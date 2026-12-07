@@ -110,4 +110,7 @@
     <string name="mods_reading_files">Reading the archive… %1$s files</string>
     <string name="mods_remove_pack_text">Remove %1$s? The game\'s own textures come back.</string>
     <string name="mods_remove_text">Remove %1$s? The game\'s saves stay; it leaves their car lists.</string>
+    <string name="mods_bulk_title">Bulk install</string>
+    <string name="mods_bulk_confirm">Install %1$d archives? Existing mod IDs will be skipped. Texture packs use the current %2$d px limit.</string>
+    <string name="mods_bulk_remaining">%1$d archives not processed.</string>
 </resources>

@@ -95,6 +95,10 @@ final class TexturePacks {
 
     // every pack in the archive, each its own folder; the names of those that went in
     static List<String> install(Context context, Map<String, File> files, Consumer<String> log) throws Exception {
+        return install(context, files, log, false, new ArrayList<>());
+    }
+
+    static List<String> install(Context context, Map<String, File> files, Consumer<String> log, boolean keepExisting, List<String> skipped) throws Exception {
         Map<String, String> lower = new HashMap<>();
         for (String k : files.keySet()) lower.put(normal(k).toLowerCase(Locale.ROOT), k);
         List<String> jsons = packPaths(files.keySet());
@@ -116,6 +120,10 @@ final class TexturePacks {
             if (maps == null) continue;
             log.accept("pack " + (n + 1) + "/" + jsons.size() + ": " + name);
             String id = name.replaceAll("[^A-Za-z0-9._ -]", "_").trim();
+            if (keepExisting && new File(root, id).exists()) {
+                skipped.add(name + " (already installed)");
+                continue;
+            }
             File work = new File(root, ".new_" + id);
             deleteTree(work);
             if (!work.mkdirs()) throw new IOException("cannot write to " + work);

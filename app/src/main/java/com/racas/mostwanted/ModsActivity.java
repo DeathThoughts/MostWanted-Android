@@ -572,7 +572,7 @@ public class ModsActivity extends Activity {
 
     // an archive opened with or shared to this app, from the browser's downloads or a file manager
     private void takeIntent(Intent intent) {
-        if (intent == null) return;
+        if (intent == null || (dialog != null && dialog.isShowing())) return;
         Uri uri = null;
         if (Intent.ACTION_VIEW.equals(intent.getAction())) uri = intent.getData();
         else if (Intent.ACTION_SEND.equals(intent.getAction())) uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
@@ -624,6 +624,7 @@ public class ModsActivity extends Activity {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("*/*");
+        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         try {
             startActivityForResult(i, PICK);
         } catch (ActivityNotFoundException e) {
@@ -634,8 +635,85 @@ public class ModsActivity extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        Uri uri = request == PICK && result == RESULT_OK && data != null ? data.getData() : null;
-        if (uri != null) installFrom(uri);
+        if (request != PICK || result != RESULT_OK || data == null) return;
+        java.util.LinkedHashSet<Uri> uris = new java.util.LinkedHashSet<>();
+        if (data.getClipData() != null) {
+            for (int i = 0; i < data.getClipData().getItemCount(); i++) {
+                Uri uri = data.getClipData().getItemAt(i).getUri();
+                if (uri != null) uris.add(uri);
+            }
+        }
+        if (data.getData() != null) uris.add(data.getData());
+        if (uris.size() == 1) installFrom(uris.iterator().next());
+        else if (!uris.isEmpty()) confirmBatch(new ArrayList<>(uris));
+    }
+
+    // One confirmation; convert archives one at a time to bound memory and cache usage.
+    private void confirmBatch(List<Uri> uris) {
+        if (!ready() || (dialog != null && dialog.isShowing())) return;
+        String msg = getString(R.string.mods_bulk_confirm, uris.size(), TexturePacks.max);
+        if (ModInstaller.gameRunning(this)) msg += "\n\n" + getString(R.string.mods_game_closes);
+        dialog = new AlertDialog.Builder(this).setTitle(R.string.mods_install)
+                .setMessage(msg).setCancelable(false)
+                .setPositiveButton(R.string.mods_install, (d,w) -> installBatch(uris))
+                .setNegativeButton(android.R.string.cancel, null).show();
+    }
+
+    private void installBatch(List<Uri> uris) {
+        cancelled = false;
+        dialog = progress(getString(R.string.mods_bulk_title), R.string.mods_converting, false);
+        new Thread(() -> {
+            List<String> done = new ArrayList<>(), failed = new ArrayList<>();
+            File dir = new File(getCacheDir(), "mods");
+            dir.mkdirs();
+            for (int i = 0; i < uris.size(); i++) {
+                Uri uri = uris.get(i);
+                expected = -1;
+                String name = displayName(uri);
+                final String label = (i+1) + "/" + uris.size() + ": " + name;
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    progressBar.setIndeterminate(true);
+                    progressText.setText(label);
+                });
+                File file = null;
+                try {
+                    file = File.createTempFile("bulk-", ".bin", dir);
+                    try (InputStream in = getContentResolver().openInputStream(uri)) {
+                        if (in == null) throw new IOException("the file cannot be opened");
+                        save(in, file);
+                    }
+                    ModInstaller.Installed r = ModInstaller.install(this, file, null, line -> {
+                        Log.i(TAG, line);
+                        if (line.startsWith("car ") || line.startsWith("pack "))
+                            runOnUiThread(() -> { if (!isDestroyed()) progressText.setText(label + "\n" + line); });
+                    }, true);
+                    done.addAll(r.done);
+                    for (String f : r.failed) failed.add(name + ": " + f);
+                } catch (CarConverter.Failure e) {
+                    failed.add(name + ": " + explain(e));
+                } catch (OutOfMemoryError e) {
+                    failed.add(name + ": " + getString(R.string.mods_too_big));
+                    failed.add(getString(R.string.mods_bulk_remaining, uris.size()-i-1));
+                    break;
+                } catch (Exception e) {
+                    Log.w(TAG, "bulk install", e);
+                    failed.add(name + ": " + e.getMessage());
+                } finally {
+                    if (file != null) file.delete();
+                }
+            }
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                dialog.dismiss();
+                showInstalled();
+                String msg = getString(R.string.mods_done_pack, done.size());
+                if (!done.isEmpty()) msg += "\n" + TextUtils.join("\n", done);
+                if (!failed.isEmpty()) msg += "\n\n" + getString(R.string.mods_pack_failed, TextUtils.join("\n", failed));
+                dialog = new AlertDialog.Builder(this).setTitle(R.string.mods_bulk_title)
+                        .setMessage(msg).setPositiveButton(android.R.string.ok, null).show();
+            });
+        }, "ModBulkInstall").start();
     }
 
     // the file's own name and size where its provider gives them

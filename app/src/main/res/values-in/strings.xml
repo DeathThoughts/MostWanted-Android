@@ -105,4 +105,7 @@
     <string name="mods_reading_files">Membaca arsip… %1$s file</string>
     <string name="mods_remove_pack_text">Hapus %1$s? Tekstur asli game akan kembali.</string>
     <string name="mods_remove_text">Hapus %1$s? Save game tetap ada, tetapi mobil ini keluar dari daftar mobilnya.</string>
+    <string name="mods_bulk_title">Instal banyak mod</string>
+    <string name="mods_bulk_confirm">Instal %1$d arsip? Mod yang sudah ada dilewati. Paket tekstur memakai batas %2$d px saat ini.</string>
+    <string name="mods_bulk_remaining">%1$d arsip belum diproses.</string>
 </resources>

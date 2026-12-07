@@ -103,25 +103,29 @@ final class ModInstaller {
     // from the archive to the garage, every car in it, then the game's files again, once. A car that will not go in leaves the
     // others in; the first's failure is thrown only if none went. The same car a second time takes its old place's files
     static Installed install(Context context, File archive, String pageTitle, Consumer<String> log) throws Exception {
+        return install(context, archive, pageTitle, log, false);
+    }
+
+    static Installed install(Context context, File archive, String pageTitle, Consumer<String> log, boolean keepExisting) throws Exception {
         File game = findGame(context);
         if (game == null) throw new IOException("no game");
         File spool = new File(new File(context.getCacheDir(), "mods"), "spool");
         try {
-            return install(context, game, archive, spool, pageTitle, log);
+            return install(context, game, archive, spool, pageTitle, log, keepExisting);
         } finally {
             ModArchive.clear(spool);
         }
     }
 
-    private static Installed install(Context context, File game, File archive, File spool, String pageTitle, Consumer<String> log) throws Exception {
+    private static Installed install(Context context, File game, File archive, File spool, String pageTitle, Consumer<String> log, boolean keepExisting) throws Exception {
         Map<String, File> files = ModArchive.read(archive, spool, log);
         List<String> paths = CarConverter.carPaths(files.keySet());
         Installed result = new Installed();
         // texture packs (TexturePacks), each a folder of its own; the cars' files are not touched by them
         if (!TexturePacks.packPaths(files.keySet()).isEmpty()) {
-            result.done.addAll(TexturePacks.install(context, files, log));
+            result.done.addAll(TexturePacks.install(context, files, log, keepExisting, result.failed));
             if (paths.isEmpty()) {
-                if (result.done.isEmpty()) throw new CarConverter.Failure(CarConverter.Failure.Reason.NO_CAR, "a texture pack whose images are not in it");
+                if (result.done.isEmpty() && result.failed.isEmpty()) throw new CarConverter.Failure(CarConverter.Failure.Reason.NO_CAR, "a texture pack whose images are not in it");
                 return result;
             }
         }
@@ -133,6 +137,10 @@ final class ModInstaller {
                 String car = CarConverter.carName(path);
                 log.accept("car " + (paths.indexOf(path) + 1) + "/" + paths.size() + ": " + car);
                 try {
+                    if (keepExisting && new File(new File(new File(modsDir(), GARAGE), car), INFO).isFile()) {
+                        result.failed.add(car + " (already installed)");
+                        continue;
+                    }
                     CarConverter.Package pack = CarConverter.convert(disc, CarConverter.carFiles(files, path), path, CarConverter.MAX_TEXTURES_KB, log);
                     // one car with no strings of its own: the site's name for it (a pack's page names the pack)
                     if (paths.size() == 1 && pack.title.equals(CarConverter.titleCase(pack.car)) && pageTitle != null && !pageTitle.isEmpty())
@@ -151,7 +159,7 @@ final class ModInstaller {
             }
         }
         if (result.done.size() == packs) {  // no car went in
-            if (packs == 0) throw first;
+            if (packs == 0 && first != null) throw first;
             return result;
         }
         rebuild(context, game, log);
