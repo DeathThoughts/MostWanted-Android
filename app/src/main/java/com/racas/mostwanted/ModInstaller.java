@@ -137,11 +137,13 @@ final class ModInstaller {
                 String car = CarConverter.carName(path);
                 log.accept("car " + (paths.indexOf(path) + 1) + "/" + paths.size() + ": " + car);
                 try {
-                    if (keepExisting && new File(new File(new File(modsDir(), GARAGE), car), INFO).isFile()) {
-                        result.failed.add(car + " (already installed)");
+                    Map<String, byte[]> carFiles = CarConverter.carFiles(files, path);
+                    String resolved = CarConverter.resolveCarName(carFiles, path);
+                    if (keepExisting && new File(new File(new File(modsDir(), GARAGE), resolved), INFO).isFile()) {
+                        result.failed.add(resolved + " (already installed)");
                         continue;
                     }
-                    CarConverter.Package pack = CarConverter.convert(disc, CarConverter.carFiles(files, path), path, CarConverter.MAX_TEXTURES_KB, log);
+                    CarConverter.Package pack = CarConverter.convert(disc, carFiles, path, CarConverter.MAX_TEXTURES_KB, log);
                     // one car with no strings of its own: the site's name for it (a pack's page names the pack)
                     if (paths.size() == 1 && pack.title.equals(CarConverter.titleCase(pack.car)) && pageTitle != null && !pageTitle.isEmpty())
                         pack.title = pageTitle;

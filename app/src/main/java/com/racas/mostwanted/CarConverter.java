@@ -85,7 +85,7 @@ final class CarConverter {
     }
 
     private static final Pattern WANTED = Pattern.compile(
-            "(.*/)?([^/]+/(geometry|textures)\\.bin|cartypeinfo[^/]*\\.bin|[^/]*\\.nfsms|[^/]*\\.end"
+            "(.*/)?([^/]+/(geometry|textures)\\.bin|cartypeinfo[^/]*\\.bin|car\\.ini|[^/]*\\.nfsms|[^/]*\\.end"
             + "|secondary_logo_[^/]*\\.dds)");
 
     // an archive's files worth keeping for convert, its paths with / in them
@@ -2624,6 +2624,48 @@ final class CarConverter {
         return m != null ? m.group(2).toUpperCase(Locale.ROOT) : geoPath;
     }
 
+    // Some installers keep both assets under "data" or "car", not under the actual
+    // internal car ID. Resolve metadata, never execute Binary commands.
+    static String resolveCarName(Map<String, byte[]> mod, String geoPath) throws Failure {
+        String folder = carName(geoPath);
+        String dir = geoPath.substring(0, geoPath.lastIndexOf('/') + 1);
+        Set<String> ids = new HashSet<>();
+        for (Map.Entry<String, byte[]> e : mod.entrySet()) {
+            String key = e.getKey();
+            if (!key.equalsIgnoreCase(dir + "CAR.INI")) continue;
+            Matcher m = Pattern.compile("(?im)^\\s*internal\\s*=\\s*([A-Z0-9_]+)\\s*$").matcher(latin(e.getValue(), 0, e.getValue().length));
+            if (m.find()) ids.add(m.group(1).toUpperCase(Locale.ROOT));
+        }
+        if (ids.size() == 1) return ids.iterator().next();
+        if (ids.size() > 1) throw new Failure(Failure.Reason.UNSUPPORTED, "ambiguous CAR.INI ID");
+        // Explicit move_file ... relative absolute <source> CARS/<id>/GEOMETRY.BIN.
+        Pattern move = Pattern.compile("(?im)^\\s*move_file\\s+override\\s+relative\\s+absolute\\s+\"?([^\"\\r\\n]+?[/\\\\]GEOMETRY\\.BIN)\"?\\s+\"?CARS[/\\\\]([A-Z0-9_]+)[/\\\\]GEOMETRY\\.BIN\"?\\s*$");
+        String geo = geoPath.toUpperCase(Locale.ROOT);
+        for (Map.Entry<String, byte[]> e : mod.entrySet()) {
+            if (!e.getKey().toLowerCase(Locale.ROOT).endsWith(".end")) continue;
+            Matcher m = move.matcher(latin(e.getValue(), 0, e.getValue().length));
+            while (m.find()) {
+                String source = m.group(1).replace('\\', '/').toUpperCase(Locale.ROOT);
+                if (geo.equals(source) || geo.endsWith("/" + source))
+                    ids.add(m.group(2).toUpperCase(Locale.ROOT));
+            }
+        }
+        if (ids.size() == 1) return ids.iterator().next();
+        if (ids.size() > 1) throw new Failure(Failure.Reason.UNSUPPORTED, "ambiguous Binary car destination");
+        // Generic data folder: the car-specific CARNAME string in its installer.
+        if (!folder.matches("[A-Z0-9_]+") || Arrays.asList("CAR","CARS","CARS_REPLACE","DATA","SETUP","FILES","_SETUP","_MAINFILES").contains(folder)) {
+            Pattern name = Pattern.compile("(?i)\\bCARNAME_[A-Z0-9]+_([A-Z0-9_]+)\\s+\"");
+            for (Map.Entry<String, byte[]> e : mod.entrySet()) {
+                if (!e.getKey().toLowerCase(Locale.ROOT).endsWith(".end")) continue;
+                Matcher m = name.matcher(latin(e.getValue(), 0, e.getValue().length));
+                while (m.find()) ids.add(m.group(1).toUpperCase(Locale.ROOT));
+            }
+            if (ids.size() == 1) return ids.iterator().next();
+            throw new Failure(Failure.Reason.UNSUPPORTED, "cannot identify internal car ID for " + geoPath);
+        }
+        return folder;
+    }
+
     // what in a pack belongs to one car, read in: all under the folder that holds its Binary, or all under its CARS' parent,
     // but the other cars' models and paint
     static Map<String, byte[]> carFiles(Map<String, File> files, String geoPath) throws IOException {
@@ -2637,6 +2679,10 @@ final class CarConverter {
         for (Map.Entry<String, File> e : files.entrySet()) {
             String k = e.getKey();
             if (!k.startsWith(root) || folders.stream().anyMatch(k::startsWith)) continue;
+            // Do not load alternative textures or meshes of other variants into RAM.
+            String low = k.toLowerCase(Locale.ROOT);
+            if ((low.endsWith("/geometry.bin") || low.endsWith("/textures.bin")) &&
+                    !k.equalsIgnoreCase(geoPath) && !k.equalsIgnoreCase(geoPath.substring(0, geoPath.length() - "GEOMETRY.BIN".length()) + "TEXTURES.BIN")) continue;
             out.put(k, Files.readAllBytes(e.getValue().toPath()));
         }
         return out;
@@ -2661,7 +2707,8 @@ final class CarConverter {
 
     // mod: one car's files by their paths in the archive, with / in them (carFiles)
     static Package convert(Disc disc, Map<String, byte[]> mod, String geoPath, int maxTexturesKb, Consumer<String> log) throws Failure, IOException {
-        String car = carName(geoPath);
+        String car = resolveCarName(mod, geoPath);
+        if (!car.matches("[A-Z0-9_]+")) throw new Failure(Failure.Reason.UNSUPPORTED, "invalid car ID");
         if (car.length() > 15 || ("CARS\\" + car + "\\GEOMETRY.BIN").length() > 31)
             throw new Failure(Failure.Reason.NAME_TOO_LONG, car);
         if (car.equals(TEMPLATE_PARTS)) throw new Failure(Failure.Reason.UNSUPPORTED, "a car named " + car);
