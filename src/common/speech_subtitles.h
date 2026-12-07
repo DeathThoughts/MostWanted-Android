@@ -99,6 +99,79 @@ inline std::vector<std::string_view> Split(std::string_view s, char sep) {
     return out;
 }
 
+// characters in UTF-8 text (not bytes)
+inline size_t Chars(std::string_view s) {
+    size_t n = 0;
+    for (unsigned char c : s) n += (c & 0xC0) != 0x80;
+    return n;
+}
+
+// A long segment cut into pieces a subtitle can hold (two lines of about kChunkChars / 2), each its share of the
+// segment's time by its length: a 16 s phone call is not one block of text. Cuts after a sentence's end, else after a
+// comma, else between words; a piece is never cut inside a word.
+constexpr size_t kChunkChars = 84;
+inline std::vector<Segment> SplitSegment(const Segment& seg, size_t max_chars = kChunkChars) {
+    std::string_view t = seg.text;
+    if (Chars(t) <= max_chars) return {seg};
+    // the cut places: after ". ! ? …" (rank 2), "," ";" ":" (rank 1), any space (rank 0)
+    std::vector<std::string> pieces;
+    size_t from = 0;
+    while (from < t.size()) {
+        while (from < t.size() && t[from] == ' ') ++from;
+        if (from >= t.size()) break;
+        std::string_view rest = t.substr(from);
+        if (Chars(rest) <= max_chars) {
+            pieces.emplace_back(rest);
+            break;
+        }
+        // the cut within max_chars: of those leaving at least a third of a piece, the highest rank, then the latest;
+        // with none that long, the latest space
+        size_t chars = 0, best = std::string_view::npos, last_space = std::string_view::npos;
+        int best_rank = -1;
+        // a sentence may run a little over (15%) rather than leave its last word or two to the next piece
+        const size_t stretch = max_chars + max_chars * 15 / 100;
+        for (size_t i = 0; i < rest.size(); ++i) {
+            chars += (static_cast<unsigned char>(rest[i]) & 0xC0) != 0x80;
+            if (chars > stretch) break;
+            if (rest[i] != ' ' || i == 0) continue;
+            char p = rest[i - 1];
+            bool ellipsis = i >= 3 && rest.substr(i - 3, 3) == "\xE2\x80\xA6";
+            int rank = (p == '.' || p == '!' || p == '?' || ellipsis) ? 2 : (p == ',' || p == ';' || p == ':') ? 1 : 0;
+            if (chars > max_chars) {
+                if (rank == 2 && best_rank < 2) {
+                    best = i;
+                    best_rank = rank;
+                    break;
+                }
+                continue;
+            }
+            last_space = i;
+            if (chars * 3 >= max_chars && rank >= best_rank) {
+                best = i;
+                best_rank = rank;
+            }
+        }
+        if (best == std::string_view::npos) best = last_space;
+        if (best == std::string_view::npos) {  // one word longer than a piece: up to the next space
+            best = rest.find(' ');
+            if (best == std::string_view::npos) best = rest.size();
+        }
+        pieces.emplace_back(rest.substr(0, best));
+        from += best;
+    }
+    std::vector<Segment> out;
+    size_t total = 0;
+    for (auto& p : pieces) total += Chars(p);
+    uint64_t span = seg.end_ms - seg.start_ms, done = 0;
+    for (size_t i = 0; i < pieces.size(); ++i) {
+        uint64_t a = seg.start_ms + span * done / std::max<size_t>(total, 1);
+        done += Chars(pieces[i]);
+        uint64_t b = i + 1 == pieces.size() ? seg.end_ms : seg.start_ms + span * done / std::max<size_t>(total, 1);
+        out.push_back({uint32_t(a), uint32_t(b), pieces[i]});
+    }
+    return out;
+}
+
 class Table {
 public:
     // false and a reason on a malformed table; a bad line rejects the whole table rather than show wrong text
@@ -149,7 +222,7 @@ public:
                     return Fail(error, number, "segment times");
                 std::string_view t = cols[i].substr(b + 1);
                 if (t.empty()) continue;
-                line.segments.push_back({uint32_t(s), uint32_t(e), std::string(t)});
+                for (auto& piece : SplitSegment({uint32_t(s), uint32_t(e), std::string(t)})) line.segments.push_back(piece);
             }
             lines_.push_back(std::move(line));
         }
@@ -345,6 +418,8 @@ inline Who Resolve(const Line& l, const Speakers& sp) {
 struct Shown {
     const Line* line = nullptr;
     std::string text, channel;
+    double since = 0;  // when this channel's text came up (for a fade in)
+    double until = 0;  // when it goes with nothing after it (for a fade out); 0: something follows
 };
 
 // What is on screen. Each channel (the cop radio, a bullhorn...) is a queue of its own and gets its own row, so that
@@ -352,6 +427,25 @@ struct Shown {
 // found before the one showing has ended waits for it, a few at most, and one that would start too late is dropped.
 // A clip of the same speaker that follows closely is the same transmission: the last words stay up through the gap
 // instead of blinking off.
+// The subtitles' clock: wall time that stops while the game is paused, so a line read before a pause goes on where
+// it was when the game does (the game holds its speech voice paused too) instead of running out under the pause menu.
+class PauseClock {
+public:
+    // the game's pause state at wall time; call it every frame
+    void Set(bool paused, double wall) {
+        if (paused && pause_start_ < 0) pause_start_ = wall;
+        if (!paused && pause_start_ >= 0) {
+            paused_total_ += wall - pause_start_;
+            pause_start_ = -1;
+        }
+    }
+    double Now(double wall) const { return (pause_start_ >= 0 ? pause_start_ : wall) - paused_total_; }
+    bool paused() const { return pause_start_ >= 0; }
+
+private:
+    double paused_total_ = 0, pause_start_ = -1;
+};
+
 class Timeline {
 public:
     static constexpr double kHold = 0.6;      // seconds a segment stays after its end, and the line after its last
@@ -418,6 +512,7 @@ private:
         std::string last;  // the text that bridges a gap of the same speaker
         const Line* last_line = nullptr;
         double last_until = 0;
+        double visible_since = -1;  // -1: nothing shown at the last call
 
         double EndOf(double now) const {
             double end = now;
@@ -443,6 +538,11 @@ private:
                         s.line = it.line;
                         s.text = segs[i].text;
                         ends = it.start + std::min(until, double(segs[i].end_ms) + kHold * 1000.0) / 1000.0;
+                        // it fades out only if no piece of this line and no clip of the same speaker comes next
+                        bool follows = i + 1 < segs.size() ||
+                                       (queue.size() > 1 && !it.line->speaker.empty() &&
+                                        queue[1].line->speaker == it.line->speaker && queue[1].start - ends <= kBridge);
+                        s.until = follows ? 0 : ends;
                         break;
                     }
                 }
@@ -460,6 +560,12 @@ private:
                     s.line = last_line;
                     s.text = last;
                 }
+            }
+            if (s.text.empty()) {
+                visible_since = -1;
+            } else {
+                if (visible_since < 0) visible_since = now;
+                s.since = visible_since;
             }
             if (!s.text.empty()) {
                 if (ends > 0) {  // a segment of its own, not a bridge

@@ -21,6 +21,7 @@
 #include "common/options.h"
 #include "core/log.h"
 #include "kernel/kernel.h"
+#include "kernel/memory.h"
 
 namespace {
 
@@ -43,10 +44,15 @@ bool CategoryOn(const speech::Line& l, const game::Options& o) {
     return o.police_subtitles;
 }
 
-double Now() {
+double Wall() {
     using namespace std::chrono;
     return duration<double>(steady_clock::now().time_since_epoch()).count();
 }
+
+// cFEng's pause count (as src/game/replay.cpp reads it): 0 while the game runs, more under the pause menu and the
+// other front-end screens over the world
+constexpr uint32_t kPauseDepth = 0x48E954;
+bool GamePaused() { return mem::IsCommitted(kPauseDepth) && kernel::R32(kPauseDepth) != 0; }
 
 // a table and the bank it subtitles: written once in Setup, then read only but for the matcher (under g_lock)
 struct Bank {
@@ -62,6 +68,8 @@ std::once_flag g_once;
 std::deque<Bank> g_banks;  // a deque: the matchers point into their own entries
 std::mutex g_lock;         // the matchers and the timeline: file threads add, the render thread reads
 speech::Timeline g_timeline;
+speech::PauseClock g_clock;  // under g_lock: the timeline's time stops while the game is paused
+std::atomic<int> g_pause_logged{0};
 speech::Speakers g_speakers;  // written once in Setup, before g_state turns 1
 std::atomic<int> g_logged{0}, g_missed{0};
 
@@ -151,7 +159,7 @@ void OnGuestFileRead(const std::string& xbox, uint64_t pos, uint32_t n, const ui
         const speech::Line* line = bank.matcher.OnRead(from - lo, to - from, bytes);
         if (line && !CategoryOn(*line, game::Opt())) line = nullptr;
         if (line) {
-            g_timeline.Add(line, Now());
+            g_timeline.Add(line, g_clock.Now(Wall()));
             if (g_logged.fetch_add(1) < 300)
                 LOGR("speech: %s line at 0x%llX (read 0x%llX+0x%llX) %ums [%s %.2f]: %s", bank.table.name().c_str(),
                      (unsigned long long)line->offset, (unsigned long long)(from - lo), (unsigned long long)(to - from),
@@ -179,7 +187,12 @@ struct Word {
 
 // the name and the line in words, each its colour, wrapped to width and centred
 void DrawRow(ImDrawList* dl, ImFont* font, float px, float wrap, float center_x, float& bottom, const std::string& name,
-             ImU32 name_color, const std::string& text, ImU32 text_color, float bg, bool outline, float u) {
+             ImU32 name_color, const std::string& text, ImU32 text_color, float bg, bool outline, float u, float alpha) {
+    auto fade = [&](ImU32 c) {
+        return (c & ~IM_COL32_A_MASK) | (ImU32(float((c >> IM_COL32_A_SHIFT) & 0xFF) * alpha) << IM_COL32_A_SHIFT);
+    };
+    name_color = fade(name_color);
+    text_color = fade(text_color);
     std::vector<Word> words;
     auto split = [&](const std::string& s, ImU32 c) {
         size_t at = 0;
@@ -218,9 +231,9 @@ void DrawRow(ImDrawList* dl, ImFont* font, float px, float wrap, float center_x,
     if (bg > 0) {
         float maxw = *std::max_element(widths.begin(), widths.end());
         dl->AddRectFilled(ImVec2(center_x - maxw / 2 - pad, top - pad), ImVec2(center_x + maxw / 2 + pad, bottom + pad),
-                          IM_COL32(0, 0, 0, int(bg * 255)), 4 * u);
+                          IM_COL32(0, 0, 0, int(bg * alpha * 255)), 4 * u);
     }
-    const ImU32 dark = IM_COL32(0, 0, 0, 230);
+    const ImU32 dark = fade(IM_COL32(0, 0, 0, 230));
     const float o = std::max(1.0f, u);
     for (size_t l = 0; l < lines.size(); ++l) {
         float x = center_x - widths[l] / 2, y = top + line_h * float(l);
@@ -230,7 +243,7 @@ void DrawRow(ImDrawList* dl, ImFont* font, float px, float wrap, float center_x,
                 for (int dx = -1; dx <= 1; ++dx)
                     for (int dy = -1; dy <= 1; ++dy)
                         if (dx || dy) dl->AddText(font, px, ImVec2(x + dx * o, y + dy * o), dark, t);
-                dl->AddText(font, px, ImVec2(x + 2 * o, y + 2 * o), IM_COL32(0, 0, 0, 150), t);  // shadow
+                dl->AddText(font, px, ImVec2(x + 2 * o, y + 2 * o), fade(IM_COL32(0, 0, 0, 150)), t);  // shadow
             }
             dl->AddText(font, px, ImVec2(x, y), words[i].color, t);
             x += words[i].width + space;
@@ -244,31 +257,52 @@ void DrawRow(ImDrawList* dl, ImFont* font, float px, float wrap, float center_x,
 void DrawSpeechSubtitles() {
     const game::Options& o = game::Opt();
     if (!AnyCategory(o) || g_state.load(std::memory_order_acquire) != 1) return;
+    // paused (the game's pause menu, or this menu over it): nothing shown and the subtitles' time stopped, so the
+    // line goes on with the game's voice after it
+    const bool paused = GamePaused() || MenuOpen();
+    const double wall = Wall();
     std::vector<speech::Shown> rows;
+    double now;
     {
         std::lock_guard<std::mutex> lock(g_lock);
-        rows = g_timeline.Rows(Now());
+        if (paused != g_clock.paused() && g_pause_logged.fetch_add(1) < 40)
+            LOGR("speech: %s (pause count %u, menu %d)", paused ? "paused" : "resumed",
+                 mem::IsCommitted(kPauseDepth) ? kernel::R32(kPauseDepth) : 0u, int(MenuOpen()));
+        g_clock.Set(paused, wall);
+        now = g_clock.Now(wall);
+        if (!paused) rows = g_timeline.Rows(now);
     }
-    if (rows.empty() || MenuOpen()) return;
+    if (rows.empty()) return;
+    // two rows at most, so the radio does not cover the road: the newest in full, the one before it smaller and
+    // fainter above it
+    std::stable_sort(rows.begin(), rows.end(), [](const speech::Shown& a, const speech::Shown& b) { return a.since < b.since; });
+    if (rows.size() > 2) rows.erase(rows.begin(), rows.end() - 2);
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     ImFont* font = ImGui::GetFont();
     const ImVec2 screen = ImGui::GetIO().DisplaySize;
     const float u = screen.y / 480.0f;
     const float px = 15 * u * float(std::clamp<uint32_t>(o.subtitle_size, 50, 250)) / 100.0f;
-    const float wrap = screen.x * 0.7f;
     float bottom = screen.y * float(std::clamp<uint32_t>(o.subtitle_position, 40, 95)) / 100.0f;
     const uint32_t style = o.subtitle_style;  // 0 classic, 1 modern, 2 full colour
     const float bg = style == 0 ? 0.0f : float(std::min<uint32_t>(o.subtitle_background, 100)) / 100.0f;
-    // the newest channel lowest, the others stacked above it
+    constexpr double kFadeIn = 0.15, kFadeOut = 0.3;
     for (auto it = rows.rbegin(); it != rows.rend(); ++it) {
+        const bool primary = it == rows.rbegin();
+        const float size = primary ? px : px * 0.85f;
+        // about 42 characters a line, as film subtitles: wider reads as a block
+        const float wrap = std::min(screen.x * 0.62f, font->CalcTextSizeA(size, FLT_MAX, 0, "abcdefghijklmnopqrstuvwxyz abcdefghijklmno").x);
+        float alpha = float(std::clamp((now - it->since) / kFadeIn, 0.0, 1.0));
+        if (it->until > 0) alpha *= float(std::clamp((it->until - now) / kFadeOut, 0.0, 1.0));
+        if (!primary) alpha *= 0.7f;
+        if (alpha <= 0.01f) continue;
         speech::Who who = it->line ? speech::Resolve(*it->line, g_speakers) : speech::Who{};
         const bool colored = o.subtitle_colors && style != 0 && who.known;
         const ImU32 white = IM_COL32(255, 255, 255, 255);
         const ImU32 name_color = colored ? Rgba(who.rgb, 1) : white;
         const ImU32 text_color = colored && style == 2 ? Rgba(who.rgb, 1) : white;
         const std::string name = o.subtitle_names && who.known ? who.name : std::string();
-        DrawRow(dl, font, px, wrap, screen.x / 2, bottom, name, name_color, it->text, text_color, bg,
-                o.subtitle_outline || style == 0, u);
+        DrawRow(dl, font, size, wrap, screen.x / 2, bottom, name, name_color, it->text, text_color, bg,
+                o.subtitle_outline || style == 0, u, alpha);
     }
 }
 

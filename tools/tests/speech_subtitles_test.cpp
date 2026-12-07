@@ -208,10 +208,65 @@ static void Folders() {
     fs::remove_all(root);
 }
 
+// long lines cut into pieces a subtitle holds, timed by length; fades know when a row comes up and goes
+static void Pieces() {
+    speech::Segment call{0, 16000,
+        "Hey, eu tava fu\xC3\xA7""ando umas paradas e parece que aquela Mia t\xC3\xA1 postando uma nota em voc\xC3\xAA. "
+        "Eu n\xC3\xA3o gosto disso, cara. Ela n\xC3\xA3o \xC3\xA9 quem diz ser, ent\xC3\xA3o fica esperto, beleza? "
+        "Se ela aparecer de novo, me liga na hora que eu te explico tudo direitinho."};
+    auto p = speech::SplitSegment(call);
+    CHECK(p.size() >= 3);
+    std::string joined;
+    uint32_t at = 0;
+    for (auto& x : p) {
+        CHECK(speech::Chars(x.text) <= speech::kChunkChars * 115 / 100);
+        CHECK(x.start_ms == at && x.end_ms > x.start_ms);
+        CHECK(x.text.front() != ' ' && x.text.back() != ' ');
+        at = x.end_ms;
+        joined += (joined.empty() ? "" : " ") + x.text;
+    }
+    CHECK(at == 16000);
+    CHECK(joined == call.text);
+    CHECK(p[0].text.back() == '.');  // cut at the sentence's end
+    speech::Segment short_one{100, 900, "Afirmativo."};
+    CHECK(speech::SplitSegment(short_one).size() == 1 && speech::SplitSegment(short_one)[0].text == "Afirmativo.");
+
+    // a table's long segment comes out cut; fades: a lone line fades out at its end, one with more pieces does not
+    std::string table = "#copspeech-ptbr v1 bank_size=100000\n0\t16000\t0|16000|" + call.text + "\n4096\t800\t0|800|Negativo.\n";
+    speech::Table t;
+    std::string err;
+    CHECK(t.Parse(table, &err));
+    CHECK(t.lines()[0].segments.size() == p.size());
+    speech::Timeline tl;
+    tl.Add(&t.lines()[0], 10.0);
+    auto r = tl.Rows(10.1);
+    CHECK(r.size() == 1 && r[0].since == 10.1 && r[0].until == 0);  // more pieces to come
+    r = tl.Rows(10.0 + 15.9);
+    CHECK(r.size() == 1 && r[0].since == 10.1 && r[0].until > 26.0);  // the last piece: fades at its end
+    speech::Timeline t2;
+    t2.Add(&t.lines()[1], 0.0);
+    r = t2.Rows(0.2);
+    CHECK(r.size() == 1 && r[0].until > 0.8 && r[0].until < 1.5);
+
+    // paused 5 s in the middle of a line: it is still up after, for the rest of its time
+    speech::PauseClock clock;
+    speech::Timeline t3;
+    clock.Set(false, 100.0);
+    t3.Add(&t.lines()[1], clock.Now(100.0));  // 0.8 s + hold
+    clock.Set(false, 100.4);
+    CHECK(!t3.Rows(clock.Now(100.4)).empty());
+    clock.Set(true, 100.5);
+    CHECK(clock.paused() && clock.Now(103.0) == clock.Now(100.5));
+    clock.Set(false, 105.5);
+    CHECK(!clock.paused() && !t3.Rows(clock.Now(105.7)).empty());  // 0.7 s of its own time
+    CHECK(t3.Rows(clock.Now(107.5)).empty());                       // 2.5 s: ended
+}
+
 int main(int argc, char** argv) {
     Synthetic();
     Speakers();
     Folders();
+    Pieces();
     if (argc == 3) Real(argv[1], argv[2]);
     std::printf(g_fail ? "%d failures\n" : "all passed\n", g_fail);
     return g_fail != 0;
