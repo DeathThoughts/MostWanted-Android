@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iterator>
+#include <filesystem>
 #include <mutex>
 #include <string>
 
@@ -493,6 +494,19 @@ void ApplyBinds(SDL_Gamepad* pad, Pad& p,
         } else if (joy && (source.kind == 'b' ||
                           source.kind == 'h' || source.kind == 'a')) {
             value = Value(joy, source);
+            if (source.kind == 'a' && pad) {
+                int n = 0;
+                SDL_GamepadBinding** axis_binds = SDL_GetGamepadBindings(pad, &n);
+                for (int i = 0; axis_binds && i < n; ++i) {
+                    if (!Matches(*axis_binds[i], source)) continue;
+                    const int logical = OutputCode(*axis_binds[i], source);
+                    if (logical >= 16 && logical < 24) {
+                        value = LogicalValue(physical, logical);
+                        break;
+                    }
+                }
+                SDL_free(axis_binds);
+            }
         }
         Press(p, directions, kPadActions[a].code, value);
     }
@@ -555,25 +569,54 @@ Pad Poll(int port) {
     Pad p;
     const bool menu = g_pad_menu_mode.load(std::memory_order_relaxed);
     const PadBinds binds = menu ? PadBinds{} : PadBindsNow();
+    // Opt-in diagnostic: create /sdcard/MostWanted/steering-debug before launch.
+    // Snapshot each stage on the same poll, not independently timed SDL events.
+    static const bool trace = std::filesystem::exists("/storage/emulated/0/MostWanted/steering-debug");
+    const bool tracing = trace && port == 0;
+    Pad sdl{}, physical{}, mapped{}, touched{};
     {
         std::lock_guard lock(g_lock);
         if (SDL_Gamepad* pad = port >= 0 && port < 4 ? g_pads[port] : nullptr) {
             Read(pad, p);
         }
     }
+    if (tracing) sdl = p;
     // a controller pushed past a rest, not just plugged in
     constexpr int16_t kStickPushed = 16000;
     auto pushed = [](int16_t v) { return v > kStickPushed || v < -kStickPushed; };
     if (port == 0) MergeLoose(p, PadBinds{});
+    if (tracing) physical = p;
     if (!menu) {
         std::lock_guard lock(g_lock);
         SDL_Gamepad* pad = port >= 0 && port < 4 ? g_pads[port] : nullptr;
         ApplyBinds(pad, p, binds, port == 0);
     }
+    if (tracing) mapped = p;
     bool analog = std::any_of(std::begin(p.analog), std::end(p.analog), [](uint8_t a) { return a > 0x20; });
     if (p.buttons || analog || pushed(p.lx) || pushed(p.ly) || pushed(p.rx) || pushed(p.ry)) touch::PadUsed();
     touch::Apply(port, p);
+    if (tracing) touched = p;
     if (app::kGame.pad) app::kGame.pad(port, p);
+    if (tracing) {
+        // Bounded rate, and include zero/centre values for the release test.
+        static std::mutex trace_lock;
+        static uint64_t last = 0;
+        std::lock_guard guard(trace_lock);
+        const auto now = SDL_GetTicks();
+        if (!last || now - last >= 200) {
+            last = now;
+            LOGI("steering-debug menu=%d connected=%d sdl=%d,%d physical=%d,%d mapped=%d,%d touch=%d,%d guest=%d,%d dpad=%04x LT=%u RT=%u white=%u black=%u",
+                 int(menu), int(p.connected), int(sdl.lx), int(sdl.ly), int(physical.lx), int(physical.ly),
+                 int(mapped.lx), int(mapped.ly), int(touched.lx), int(touched.ly), int(p.lx), int(p.ly),
+                 unsigned(p.buttons), unsigned(p.analog[6]), unsigned(p.analog[7]),
+                 unsigned(p.analog[5]), unsigned(p.analog[4]));
+            if (!menu) {
+                LOGI("steering-debug binds left=%s right=%s dleft=%s dright=%s",
+                     SourceText(binds[18]).c_str(), SourceText(binds[19]).c_str(),
+                     SourceText(binds[10]).c_str(), SourceText(binds[11]).c_str());
+            }
+        }
+    }
     return p;
 }
 
