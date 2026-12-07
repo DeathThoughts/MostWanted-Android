@@ -654,13 +654,50 @@ final class CarConverter {
         return Arrays.copyOf(block, Math.min(usize, block.length));
     }
 
+    // Some PC repacks have stale parent chunk lengths (Skyline R34 Extended
+    // Customization V2). Recover only a complete, unique and internally valid
+    // compressed-solid offset table.
+    private static int[] recoverSolidTable(byte[] mg) {
+        int[] found = null;
+        int limit = Math.min(mg.length - 8, 1 << 20);
+        for (int p = 0; p <= limit; p += 4) {
+            if (i32(mg, p) != 0x134004) continue;
+            int n = i32(mg, p + 4);
+            if (n < 24 || n % 24 != 0 || n > mg.length - p - 8 || n / 24 > 8192) continue;
+            boolean valid = true;
+            int end = p + 8 + n;
+            for (int q = p + 8; q < end; q += 24) {
+                int off = i32(mg, q + 4), cs = i32(mg, q + 8), us = i32(mg, q + 12);
+                if (off < end || cs < 16 || off > mg.length - cs || us < 16 || us > (128 << 20)) {
+                    valid = false; break;
+                }
+                String magic = latin(mg, off, 4);
+                if ((!magic.equals("JDLZ") && !magic.equals("HUFF") && !magic.equals("RAWW")) ||
+                        i32(mg, off + 8) != us) { valid = false; break; }
+                int enc = i32(mg, off + 12);
+                if (enc < 0 || (magic.equals("JDLZ") && enc != cs) ||
+                        (magic.equals("HUFF") && enc != cs - 16)) { valid = false; break; }
+            }
+            if (valid) {
+                if (found != null) return null;
+                found = new int[]{0x134004, n, p + 8};
+            }
+        }
+        return found;
+    }
+
     private static List<byte[]> readModSolids(byte[] mg) throws Failure {
         int[] c = first(mg, 0x134004);
-        if (c == null) throw new Failure(Failure.Reason.UNSUPPORTED, "GEOMETRY.BIN has no solid table");
+        if (c == null) c = recoverSolidTable(mg);
+        if (c == null) throw new Failure(Failure.Reason.UNSUPPORTED, "GEOMETRY.BIN has no valid solid table");
         List<byte[]> out = new ArrayList<>();
         for (int i = 0; i + 24 <= c[1]; i += 24) {
             int off = i32(mg, c[2] + i + 4), cs = i32(mg, c[2] + i + 8), us = i32(mg, c[2] + i + 12);
-            out.add(unpack(sub(mg, off, off + Math.max(cs, us)), us));
+            if (off < 0 || cs < 0 || us < 0 || off > mg.length - cs)
+                throw new Failure(Failure.Reason.UNSUPPORTED, "invalid solid offset or length");
+            int length = cs != 0 ? cs : us;
+            if (off > mg.length - length) throw new Failure(Failure.Reason.UNSUPPORTED, "solid extends past GEOMETRY.BIN");
+            out.add(unpack(sub(mg, off, off + length), us));
         }
         return out;
     }
