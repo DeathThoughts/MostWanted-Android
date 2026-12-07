@@ -645,7 +645,11 @@ final class CarConverter {
             if (n < 0 || 16L + n > block.length) throw new Failure(Failure.Reason.UNSUPPORTED, "a RAWW block's size");
             return Arrays.copyOfRange(block, 16, 16 + n);
         }
-        if (magic.equals("HUFF") || magic.equals("COMP") || magic.equals("LZMA"))
+        if (magic.equals("HUFF")) {
+            try { return EaHuff.decode(block, usize); }
+            catch (IllegalArgumentException e) { throw new Failure(Failure.Reason.UNSUPPORTED, e.getMessage()); }
+        }
+        if (magic.equals("COMP") || magic.equals("LZMA"))
             throw new Failure(Failure.Reason.UNSUPPORTED, "packed as " + magic);
         return Arrays.copyOf(block, Math.min(usize, block.length));
     }
