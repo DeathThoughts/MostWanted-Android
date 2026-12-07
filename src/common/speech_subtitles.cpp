@@ -7,11 +7,14 @@
 #include <cfloat>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <string>
+#include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include <imgui.h>
@@ -69,9 +72,99 @@ std::deque<Bank> g_banks;  // a deque: the matchers point into their own entries
 std::mutex g_lock;         // the matchers and the timeline: file threads add, the render thread reads
 speech::Timeline g_timeline;
 speech::PauseClock g_clock;  // under g_lock: the timeline's time stops while the game is paused
+// Phone calls on a timeline of their own: the inbox's message screen counts as a pause (cFEng's pause count is 1) but
+// the voicemail it opens plays under it, so their time stops only for this menu. Their text is hidden under the
+// game's screens all the same, which show the message themselves.
+speech::Timeline g_phone_timeline;
+speech::PauseClock g_phone_clock;
 std::atomic<int> g_pause_logged{0};
 speech::Speakers g_speakers;  // written once in Setup, before g_state turns 1
 std::atomic<int> g_logged{0}, g_missed{0};
+
+// A diagnostic for the radio's timing: the game reads a clip seconds before it plays it, out of order, and sometimes
+// never plays it, so the read alone cannot time the text. Where the game keeps how far it has played a clip is found
+// by scanning guest memory for words that point into the clips read last and logging those that change.
+struct Clip {
+    uint32_t id, buf, n;
+    double t;
+};
+std::mutex g_clips_lock;
+std::deque<Clip> g_clips;
+std::atomic<uint32_t> g_clip_id{0};
+std::atomic<int> g_probe_lines{0};
+constexpr int kProbeLines = 6000;
+
+void ProbeLoop() {
+    std::unordered_map<uint32_t, uint64_t> last;  // address -> clip id << 32 | offset
+    const uint8_t* base = static_cast<const uint8_t*>(kernel::HostPtr(0));
+    uint32_t scans = 0;
+    while (g_probe_lines.load() < kProbeLines) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(120));
+        std::vector<Clip> clips;
+        {
+            std::lock_guard<std::mutex> lock(g_clips_lock);
+            double now = Wall();
+            for (auto& c : g_clips)
+                if (now - c.t < 30) clips.push_back(c);
+        }
+        if (clips.empty()) {
+            last.clear();
+            continue;
+        }
+        uint32_t lo = UINT32_MAX, hi = 0;
+        for (auto& c : clips) {
+            lo = std::min(lo, c.buf);
+            hi = std::max(hi, c.buf + c.n + 0x200);
+        }
+        std::unordered_map<uint32_t, uint64_t> seen;
+        auto scan = [&](uint32_t from, uint64_t to) {
+            for (uint64_t page = from; page < to; page += mem::kPage) {
+                if (!mem::IsCommitted(uint32_t(page))) continue;
+                const uint8_t* p = base + page;
+                for (uint32_t i = 0; i < mem::kPage; i += 4) {
+                    uint32_t v;
+                    std::memcpy(&v, p + i, 4);
+                    if (v < lo || v >= hi) continue;
+                    uint32_t at = uint32_t(page) + i;
+                    for (auto& c : clips) {
+                        if (v < c.buf || v >= c.buf + c.n + 0x200) continue;
+                        bool inside = false;  // the sound data itself
+                        for (auto& d : clips) inside |= at >= d.buf && at < d.buf + d.n;
+                        if (!inside && seen.size() < 4096) seen[at] = uint64_t(c.id) << 32 | (v - c.buf);
+                        break;
+                    }
+                }
+            }
+        };
+        scan(mem::kUserLow, mem::kUserHigh);
+        scan(mem::kContiguousBase, uint64_t(mem::kContiguousBase) + mem::kPhysicalSize);
+        scan(mem::kSystemBase, uint64_t(mem::kSystemBase) + mem::kSystemSize);
+        int budget = 48;
+        for (auto& [at, v] : seen) {
+            auto it = last.find(at);
+            if (it != last.end() && it->second == v) continue;
+            if (budget-- <= 0 || g_probe_lines.fetch_add(1) >= kProbeLines) break;
+            LOGR("speech: probe %08X = #%u+0x%X%s", at, uint32_t(v >> 32), uint32_t(v), it == last.end() ? " new" : "");
+        }
+        if (++scans % 50 == 1) LOGR("speech: probe scan %u, %zu pointers into %zu clips", scans, seen.size(), clips.size());
+        last = std::move(seen);
+    }
+    LOGR("speech: probe done");
+}
+
+uint32_t NoteClip(const uint8_t* bytes, uint32_t n) {
+    if (!bytes || g_probe_lines.load() >= kProbeLines) return 0;
+    uint32_t buf = uint32_t(bytes - static_cast<const uint8_t*>(kernel::HostPtr(0)));
+    uint32_t id = g_clip_id.fetch_add(1) + 1;
+    {
+        std::lock_guard<std::mutex> lock(g_clips_lock);
+        g_clips.push_back({id, buf, n, Wall()});
+        while (g_clips.size() > 24) g_clips.pop_front();
+    }
+    static std::once_flag once;
+    std::call_once(once, [] { std::thread(ProbeLoop).detach(); });
+    return id;
+}
 
 std::string ReadText(const std::filesystem::path& p) {
     std::ifstream f(p, std::ios::binary);
@@ -155,20 +248,23 @@ void OnGuestFileRead(const std::string& xbox, uint64_t pos, uint32_t n, const ui
         // the part inside the bank, in bank offsets
         uint64_t from = std::max(pos, lo), to = std::min(end, hi);
         const uint8_t* bytes = data ? data + (from - pos) : nullptr;
+        const uint32_t clip = NoteClip(bytes, uint32_t(to - from));
+        const uint32_t at = bytes ? uint32_t(bytes - static_cast<const uint8_t*>(kernel::HostPtr(0))) : 0;
         std::lock_guard<std::mutex> lock(g_lock);
         const speech::Line* line = bank.matcher.OnRead(from - lo, to - from, bytes);
         if (line && !CategoryOn(*line, game::Opt())) line = nullptr;
         if (line) {
-            g_timeline.Add(line, g_clock.Now(Wall()));
-            if (g_logged.fetch_add(1) < 300)
-                LOGR("speech: %s line at 0x%llX (read 0x%llX+0x%llX) %ums [%s %.2f]: %s", bank.table.name().c_str(),
+            if (line->channel == "phone") g_phone_timeline.Add(line, g_phone_clock.Now(Wall()));
+            else g_timeline.Add(line, g_clock.Now(Wall()));
+            if (g_logged.fetch_add(1) < 600)
+                LOGR("speech: %s line at 0x%llX (read 0x%llX+0x%llX #%u @%08X) %ums [%s %.2f]: %s", bank.table.name().c_str(),
                      (unsigned long long)line->offset, (unsigned long long)(from - lo), (unsigned long long)(to - from),
-                     line->duration_ms, line->speaker.empty() ? "?" : line->speaker.c_str(), double(line->confidence),
+                     clip, at, line->duration_ms, line->speaker.empty() ? "?" : line->speaker.c_str(), double(line->confidence),
                      line->segments.empty() ? "(no text)" : line->segments.front().text.c_str());
-        } else if (from - lo != 0 && g_missed.fetch_add(1) < 100) {
+        } else if (from - lo != 0 && g_missed.fetch_add(1) < 400) {
             // the reads that start no line: their sizes and places tell how the game streams speech
-            LOGR("speech: %s read 0x%llX+0x%llX starts no line", bank.table.name().c_str(),
-                 (unsigned long long)(from - lo), (unsigned long long)(to - from));
+            LOGR("speech: %s read 0x%llX+0x%llX #%u @%08X starts no line", bank.table.name().c_str(),
+                 (unsigned long long)(from - lo), (unsigned long long)(to - from), clip, at);
         }
     }
 }
@@ -265,12 +361,23 @@ void DrawSpeechSubtitles() {
     double now;
     {
         std::lock_guard<std::mutex> lock(g_lock);
-        if (paused != g_clock.paused() && g_pause_logged.fetch_add(1) < 40)
+        if (paused != g_clock.paused() && g_pause_logged.fetch_add(1) < 80)
             LOGR("speech: %s (pause count %u, menu %d)", paused ? "paused" : "resumed",
                  mem::IsCommitted(kPauseDepth) ? kernel::R32(kPauseDepth) : 0u, int(MenuOpen()));
         g_clock.Set(paused, wall);
+        g_phone_clock.Set(MenuOpen(), wall);
         now = g_clock.Now(wall);
-        if (!paused) rows = g_timeline.Rows(now);
+        // a call's rows on its own clock: their since and until are moved onto the radio's for the fades
+        const double phone_now = g_phone_clock.Now(wall);
+        std::vector<speech::Shown> phone = g_phone_timeline.Rows(phone_now);
+        if (!paused) {
+            rows = g_timeline.Rows(now);
+            for (auto& r : phone) {
+                r.since += now - phone_now;
+                if (r.until > 0) r.until += now - phone_now;
+                rows.push_back(r);
+            }
+        }
     }
     if (rows.empty()) return;
     // two rows at most, so the radio does not cover the road: the newest in full, the one before it smaller and
