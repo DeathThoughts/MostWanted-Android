@@ -12,6 +12,7 @@
 #include <array>
 #include <bitset>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <iterator>
@@ -38,9 +39,10 @@ SDL_Gamepad* g_pads[4] = {};
 // analog A B X Y black white LT RT, 8-15 the buttons bits, 16-19 the left stick up down left right, 20-23 the right's
 constexpr int kFirstBit = 8;
 constexpr int kFirstStick = 16;
-// what each code is on a controller as SDL maps it; L1 / R1 the game's LT / RT, L2 / R2 its White / Black
+// what each code is on a controller as SDL maps it: the analog triggers L2 / R2 the game's LT / RT (brake and gas,
+// pressure kept), the shoulders L1 / R1 its White / Black
 constexpr const char* kCodeNames[] = {
-    "A", "B", "X", "Y", "R2", "L2", "L1", "R1", "DPAD UP", "DPAD DOWN", "DPAD LEFT", "DPAD RIGHT", "START", "SELECT",
+    "A", "B", "X", "Y", "R1", "L1", "L2", "R2", "DPAD UP", "DPAD DOWN", "DPAD LEFT", "DPAD RIGHT", "START", "SELECT",
     "L3", "R3", "LEFT STICK UP", "LEFT STICK DOWN", "LEFT STICK LEFT", "LEFT STICK RIGHT", "RIGHT STICK UP",
     "RIGHT STICK DOWN", "RIGHT STICK LEFT", "RIGHT STICK RIGHT"};
 struct PadTarget {
@@ -52,10 +54,10 @@ constexpr PadTarget kPadActions[] = {
     {{"button_b", "B", "B"}, 1},
     {{"button_x", "X", "X"}, 2},
     {{"button_y", "Y", "Y"}, 3},
-    {{"button_black", "BLACK", "R2"}, 4},
-    {{"button_white", "WHITE", "L2"}, 5},
-    {{"trigger_left", "LEFT TRIGGER", "L1"}, 6},
-    {{"trigger_right", "RIGHT TRIGGER", "R1"}, 7},
+    {{"button_black", "BLACK", "R1"}, 4},
+    {{"button_white", "WHITE", "L1"}, 5},
+    {{"trigger_left", "LEFT TRIGGER", "L2"}, 6},
+    {{"trigger_right", "RIGHT TRIGGER", "R2"}, 7},
     {{"dpad_up", "DPAD UP", "DPAD UP"}, 8},
     {{"dpad_down", "DPAD DOWN", "DPAD DOWN"}, 9},
     {{"dpad_left", "DPAD LEFT", "DPAD LEFT"}, 10},
@@ -94,8 +96,8 @@ struct HatDir {
 constexpr HatDir kHatDirs[] = {{SDL_HAT_UP, "up"}, {SDL_HAT_DOWN, "down"}, {SDL_HAT_LEFT, "left"}, {SDL_HAT_RIGHT, "right"}};
 
 Source ParseSource(const std::string& text) {
-    if (text == "trigger left") return Source{'t', 5};
-    if (text == "trigger right") return Source{'t', 4};
+    if (text == "trigger left") return Source{'t', 6};
+    if (text == "trigger right") return Source{'t', 7};
     int logical = -1;
     char extra = 0;
     if (std::sscanf(text.c_str(), "logical %d%c", &logical, &extra) == 1 &&
@@ -117,7 +119,7 @@ Source ParseSource(const std::string& text) {
 
 std::string SourceText(const Source& s) {
     if (s.kind == 't')
-        return s.index == 5 ? "trigger left" : "trigger right";
+        return s.index == 6 ? "trigger left" : "trigger right";
     if (s.kind == 'l') return "logical " + std::to_string(s.index);
     if (s.kind == 'u') return "unbound";
     char text[32] = "";
@@ -158,8 +160,8 @@ int OutputCode(const SDL_GamepadBinding& b, const Source& s) {
             case SDL_GAMEPAD_BUTTON_EAST: return 1;
             case SDL_GAMEPAD_BUTTON_WEST: return 2;
             case SDL_GAMEPAD_BUTTON_NORTH: return 3;
-            case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return 6;
-            case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return 7;
+            case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return 5;
+            case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return 4;
             case SDL_GAMEPAD_BUTTON_DPAD_UP: return 8;
             case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return 9;
             case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return 10;
@@ -185,8 +187,8 @@ int OutputCode(const SDL_GamepadBinding& b, const Source& s) {
         case SDL_GAMEPAD_AXIS_LEFTY: return plus ? 17 : 16;  // SDL's y is down
         case SDL_GAMEPAD_AXIS_RIGHTX: return plus ? 23 : 22;
         case SDL_GAMEPAD_AXIS_RIGHTY: return plus ? 21 : 20;
-        case SDL_GAMEPAD_AXIS_LEFT_TRIGGER: return 5;
-        case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER: return 4;
+        case SDL_GAMEPAD_AXIS_LEFT_TRIGGER: return 6;
+        case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER: return 7;
         default: return -1;
     }
 }
@@ -255,7 +257,14 @@ void AddPad(SDL_JoystickID id) {
     if (slot == std::end(g_pads)) return;
     *slot = SDL_OpenGamepad(id);
     const char* name = *slot ? SDL_GetGamepadName(*slot) : SDL_GetError();
-    LOGI("input: controller %d %s: %s", int(slot - g_pads) + 1, *slot ? "plugged in" : "failed to open", name ? name : "");
+    LOGR("input: controller %d %s: %s", int(slot - g_pads) + 1, *slot ? "plugged in" : "failed to open", name ? name : "");
+    if (*slot) {
+        char* mapping = SDL_GetGamepadMapping(*slot);
+        SDL_Joystick* joy = SDL_GetGamepadJoystick(*slot);
+        LOGR("input: SDL's mapping (%d axes, %d buttons, %d hats): %s", joy ? SDL_GetNumJoystickAxes(joy) : -1,
+             joy ? SDL_GetNumJoystickButtons(joy) : -1, joy ? SDL_GetNumJoystickHats(joy) : -1, mapping ? mapping : "none");
+        SDL_free(mapping);
+    }
 }
 
 void RemovePad(SDL_JoystickID id) {
@@ -279,11 +288,12 @@ void Read(SDL_Gamepad* pad, Pad& p) {
                                              SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH};
     for (int i = 0; i < 4; i++) p.analog[i] = SDL_GetGamepadButton(pad, kAnalog[i]) ? 0xFF : 0;
     auto axis = [&](SDL_GamepadAxis a) { return int(SDL_GetGamepadAxis(pad, a)); };
-    // the shoulders the game's LT / RT, the triggers its White / Black; the triggers' 0 to 32767 into 0 to 255
-    p.analog[4] = uint8_t(std::max(axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER), 0) >> 7);  // black
-    p.analog[5] = uint8_t(std::max(axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER), 0) >> 7);   // white
-    p.analog[6] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) ? 0xFF : 0;   // LT
-    p.analog[7] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) ? 0xFF : 0;  // RT
+    // the triggers the game's LT / RT (brake and gas: their 0 to 32767 into 0 to 255, pressure kept), the shoulders
+    // its White / Black
+    p.analog[4] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) ? 0xFF : 0;  // black
+    p.analog[5] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) ? 0xFF : 0;   // white
+    p.analog[6] = uint8_t(std::max(axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER), 0) >> 7);   // LT
+    p.analog[7] = uint8_t(std::max(axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER), 0) >> 7);  // RT
     // SDL's sticks have y down; not plain negation: -32768 has no positive
     p.lx = int16_t(axis(SDL_GAMEPAD_AXIS_LEFTX));
     p.ly = int16_t(-1 - axis(SDL_GAMEPAD_AXIS_LEFTY));
@@ -299,6 +309,8 @@ struct Loose {
     std::bitset<kLooseCodes> keys;
     float lx = 0, ly = 0, rx = 0, ry = 0, lt = 0, rt = 0, hx = 0, hy = 0;
     bool seen = false;
+    // the triggers came as axes: their L2 / R2 key codes, sent at a light press, no longer press them fully
+    bool trigger_axes = false;
 };
 std::mutex g_loose_lock;
 Loose g_loose;
@@ -319,10 +331,10 @@ void LooseKey(int code, int& bit, int& analog) {
         case 97: analog = 1; break;   // BUTTON_B (circle)
         case 99: analog = 2; break;   // BUTTON_X (square)
         case 100: analog = 3; break;  // BUTTON_Y (triangle)
-        case 102: analog = 6; break;  // BUTTON_L1: LT
-        case 103: analog = 7; break;  // BUTTON_R1: RT
-        case 104: analog = 5; break;  // BUTTON_L2: white
-        case 105: analog = 4; break;  // BUTTON_R2: black
+        case 102: analog = 5; break;  // BUTTON_L1: white
+        case 103: analog = 4; break;  // BUTTON_R1: black
+        case 104: analog = 6; break;  // BUTTON_L2: LT
+        case 105: analog = 7; break;  // BUTTON_R2: RT
         default: break;
     }
 }
@@ -350,7 +362,7 @@ void MergeLoose(Pad& p, const PadBinds& binds) {
         LooseKey(code, bit, analog);
         if (bound) continue;
         if (bit >= 0) p.buttons |= uint16_t(1u << bit);
-        if (analog >= 0) p.analog[analog] = 0xFF;
+        if (analog >= 0 && !((code == 104 || code == 105) && l.trigger_axes)) p.analog[analog] = 0xFF;
     }
     PressSticks(p, dirs);
     // the hat as the dpad: x left -1 right 1, y up -1 down 1
@@ -358,9 +370,9 @@ void MergeLoose(Pad& p, const PadBinds& binds) {
     if (l.hy > 0.5f) p.buttons |= 1 << 1;
     if (l.hx < -0.5f) p.buttons |= 1 << 2;
     if (l.hx > 0.5f) p.buttons |= 1 << 3;
-    // the triggers' axes are L2 / R2: white and black
-    p.analog[5] = std::max(p.analog[5], Trigger(l.lt));
-    p.analog[4] = std::max(p.analog[4], Trigger(l.rt));
+    // the triggers' axes are L2 / R2: LT and RT, brake and gas
+    p.analog[6] = std::max(p.analog[6], Trigger(l.lt));
+    p.analog[7] = std::max(p.analog[7], Trigger(l.rt));
     // Android's y is down, the pad's up
     auto further = [](int16_t& to, int16_t v) { if (std::abs(int(v)) > std::abs(int(to))) to = v; };
     further(p.lx, Axis(l.lx));
@@ -381,12 +393,12 @@ int LooseCode(const Source& source) {
 // Android key meanings or SDL's mapping, never raw button numbers.
 int LogicalTriggerCode(const Source& source) {
     if (source.kind == 't')
-        return source.index == 4 || source.index == 5
+        return source.index == 6 || source.index == 7
             ? source.index : -1;
 
     if (source.kind == 'k') {
-        if (source.index == 104) return 5;
-        if (source.index == 105) return 4;
+        if (source.index == 104) return 6;
+        if (source.index == 105) return 7;
         return -1;
     }
 
@@ -404,7 +416,7 @@ int LogicalTriggerCode(const Source& source) {
         for (int i = 0; list && i < count; ++i) {
             if (!Matches(*list[i], source)) continue;
             const int code = OutputCode(*list[i], source);
-            if (code == 4 || code == 5) {
+            if (code == 6 || code == 7) {
                 result = code;
                 break;
             }
@@ -419,7 +431,7 @@ int LogicalTriggerCode(const Source& source) {
 // Caller holds g_lock and g_loose_lock.
 // Only port 0 receives the existing Android loose-controller fallback.
 float LogicalTriggerValue(SDL_Gamepad* pad, int code, bool loose) {
-    const bool left = code == 5;
+    const bool left = code == 6;
     float value = 0.0f;
 
     if (pad) {
@@ -432,7 +444,7 @@ float LogicalTriggerValue(SDL_Gamepad* pad, int code, bool loose) {
 
     if (loose && g_loose.seen) {
         value = std::max(value, left ? g_loose.lt : g_loose.rt);
-        if (g_loose.keys[size_t(left ? 104 : 105)])
+        if (g_loose.keys[size_t(left ? 104 : 105)] && !g_loose.trigger_axes)
             value = 1.0f;
     }
 
@@ -520,6 +532,21 @@ extern "C" JNIEXPORT void JNICALL Java_com_racas_mostwanted_MostWantedActivity_n
     g_loose.seen = true;
     g_loose.lx = lx, g_loose.ly = ly, g_loose.rx = rx, g_loose.ry = ry;
     g_loose.lt = lt, g_loose.rt = rt, g_loose.hx = hx, g_loose.hy = hy;
+    if (lt > 0.05f || rt > 0.05f) g_loose.trigger_axes = true;
+    // what the stick and the triggers send, the first times they move: the log tells which way a controller comes
+    static int logged = 0;
+    if (logged < 12 && (std::fabs(lx) > 0.5f || std::fabs(ly) > 0.5f || std::fabs(rx) > 0.5f || std::fabs(ry) > 0.5f ||
+                        lt > 0.5f || rt > 0.5f)) {
+        ++logged;
+        LOGR("input: loose axes lx %.2f ly %.2f rx %.2f ry %.2f lt %.2f rt %.2f hat %.0f %.0f", lx, ly, rx, ry, lt, rt, hx, hy);
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_racas_mostwanted_MostWantedActivity_nativeInputLog(JNIEnv* env, jclass,
+                                                                                     jstring text) {
+    const char* t = env->GetStringUTFChars(text, nullptr);
+    if (t) LOGR("input: %s", t);
+    if (t) env->ReleaseStringUTFChars(text, t);
 }
 
 extern "C" JNIEXPORT void JNICALL Java_com_racas_mostwanted_MostWantedActivity_nativeLooseRelease(JNIEnv*, jclass) {
@@ -565,6 +592,9 @@ Pad Poll(int port) {
     constexpr int16_t kStickPushed = 16000;
     auto pushed = [](int16_t v) { return v > kStickPushed || v < -kStickPushed; };
     if (port == 0) MergeLoose(p, PadBinds{});
+    // the left stick as the controller gives it, before the bindings and the touch controls: logged against what the
+    // game gets below while it is pushed, a few times
+    const int16_t raw_lx = p.lx, raw_ly = p.ly;
     if (!menu) {
         std::lock_guard lock(g_lock);
         SDL_Gamepad* pad = port >= 0 && port < 4 ? g_pads[port] : nullptr;
@@ -574,6 +604,16 @@ Pad Poll(int port) {
     if (p.buttons || analog || pushed(p.lx) || pushed(p.ly) || pushed(p.rx) || pushed(p.ry)) touch::PadUsed();
     touch::Apply(port, p);
     if (app::kGame.pad) app::kGame.pad(port, p);
+    static std::atomic<int> stick_logged{0};
+    if (!menu && (pushed(raw_lx) || pushed(raw_ly) || pushed(p.lx) || pushed(p.ly))) {
+        static std::atomic<int64_t> last{0};
+        const int64_t now = int64_t(SDL_GetTicks());
+        if (now - last.load() > 2000 && stick_logged.fetch_add(1) < 20) {
+            last = now;
+            LOGR("input: port %d left stick %d %d from the controller, %d %d to the game; triggers %u %u", port, raw_lx,
+                 raw_ly, p.lx, p.ly, p.analog[6], p.analog[7]);
+        }
+    }
     return p;
 }
 
@@ -616,7 +656,7 @@ std::string KeyName(int code) {
 
 // an input's name: what the first controller's mapping makes it, else its number; under g_lock
 std::string SourceName(const Source& s) {
-    if (s.kind == 't') return s.index == 5 ? "L2" : "R2";
+    if (s.kind == 't') return s.index == 6 ? "L2" : "R2";
     if (s.kind == 'l') return kCodeNames[s.index];
     if (s.kind == 'u') return "UNBOUND";
     if (s.kind == 'k') return KeyName(s.index);
@@ -783,7 +823,7 @@ std::string PressedPadInput() {
         Read(pad, physical);
         // Prefer portable gamepad positions over backend-specific button numbers.
         for (int code = 0; code < 24; ++code) {
-            if (code == 4 || code == 5) continue; // logical triggers are handled above
+            if (code == 6 || code == 7) continue; // logical triggers are handled above
             if (LogicalValue(physical, code) > (code >= 16 ? 0.60f : 0.5f))
                 return SourceText({'l', code});
         }
@@ -828,7 +868,7 @@ std::string PressedPadInput() {
     for (int code = 0; code < kLooseCodes; ++code) {
         if (!g_loose.keys[size_t(code)]) continue;
         const int logical = LooseCode(Source{'k', code});
-        if (logical >= 0 && logical != 4 && logical != 5)
+        if (logical >= 0 && logical != 6 && logical != 7)
             return SourceText({'l', logical});
         return SourceText({'k', code});
     }

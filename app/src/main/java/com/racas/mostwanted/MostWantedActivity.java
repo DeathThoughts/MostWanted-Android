@@ -81,6 +81,32 @@ public class MostWantedActivity extends SDLActivity {
     private static native void nativeLooseAxes(float lx, float ly, float rx, float ry, float lt, float rt, float hx,
                                                float hy);
     private static native void nativeLooseRelease();
+    private static native void nativeInputLog(String text);
+
+    // each controller's first event, to the game's log: its name, sources and axes tell which way it comes (SDL's or
+    // the loose one) and where its sticks and triggers are
+    private static final java.util.Set<Integer> sLogged = new java.util.HashSet<>();
+
+    private static void logDevice(InputEvent e, String what) {
+        if (mBrokenLibraries || sLogged.size() >= 12 || !sLogged.add(e.getDeviceId() * 2 + (what.equals("motion") ? 1 : 0))) return;
+        InputDevice d = e.getDevice();
+        StringBuilder b = new StringBuilder();
+        b.append(what).append(" from device ").append(e.getDeviceId());
+        if (d != null) {
+            b.append(" \"").append(d.getName()).append("\" vendor ").append(Integer.toHexString(d.getVendorId()))
+                    .append(" product ").append(Integer.toHexString(d.getProductId())).append(" sources 0x")
+                    .append(Integer.toHexString(d.getSources())).append(d.isVirtual() ? " virtual" : "").append(" axes");
+            for (InputDevice.MotionRange r : d.getMotionRanges())
+                b.append(' ').append(MotionEvent.axisToString(r.getAxis())).append('@')
+                        .append(Integer.toHexString(r.getSource()));
+        }
+        b.append(", event source 0x").append(Integer.toHexString(e.getSource()));
+        b.append(SDLControllerManager.isDeviceSDLJoystick(e.getDeviceId()) ? ", SDL's" : ", loose");
+        try {
+            nativeInputLog(b.toString());
+        } catch (UnsatisfiedLinkError ignored) {
+        }
+    }
 
     private static boolean loose(InputEvent e) {
         return !mBrokenLibraries
@@ -93,6 +119,7 @@ public class MostWantedActivity extends SDLActivity {
                 && e.getKeyCode() <= KeyEvent.KEYCODE_DPAD_RIGHT);
         // Input source masks share class bits: test complete sources, not
         // an arbitrary overlap (which can mistake a keyboard for a gamepad).
+        if (pad) logDevice(e, "key " + e.getKeyCode());
         if (pad && (e.isFromSource(InputDevice.SOURCE_GAMEPAD)
                 || e.isFromSource(InputDevice.SOURCE_JOYSTICK)
                 || e.isFromSource(InputDevice.SOURCE_DPAD)) && loose(e)) {
@@ -104,8 +131,13 @@ public class MostWantedActivity extends SDLActivity {
 
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent e) {
-        if (e.isFromSource(InputDevice.SOURCE_JOYSTICK) && loose(e)
-                && e.getActionMasked() == MotionEvent.ACTION_MOVE) {
+        // a controller's sticks: the joystick class, or a gamepad's (a phone's game service passes a DualShock 4 on with
+        // its sticks as a gamepad's), never a pointer's (mouse, touch)
+        int src = e.getSource();
+        boolean stick = ((src & InputDevice.SOURCE_CLASS_JOYSTICK) != 0 || e.isFromSource(InputDevice.SOURCE_GAMEPAD))
+                && (src & InputDevice.SOURCE_CLASS_POINTER) == 0;
+        if (stick) logDevice(e, "motion");
+        if (stick && loose(e) && e.getActionMasked() == MotionEvent.ACTION_MOVE) {
             // the right stick on Z and RZ, the triggers on LTRIGGER and RTRIGGER or BRAKE and GAS, as Android has them
             nativeLooseAxes(e.getAxisValue(MotionEvent.AXIS_X), e.getAxisValue(MotionEvent.AXIS_Y),
                     e.getAxisValue(MotionEvent.AXIS_Z), e.getAxisValue(MotionEvent.AXIS_RZ),
