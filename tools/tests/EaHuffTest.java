@@ -8,7 +8,7 @@ public final class EaHuffTest {
         int extra=(method&0x100)!=0?3:0;
         int n=22+extra+(bits.length()+7)/8;
         ByteBuffer b=ByteBuffer.allocate(n).order(ByteOrder.LITTLE_ENDIAN);
-        b.put(new byte[]{'H','U','F','F'}).putInt(0x1001).putInt(5).putInt(n);
+        b.put(new byte[]{'H','U','F','F'}).putInt(0x1001).putInt(5).putInt(n-16);
         b.put((byte)(method>>>8)).put((byte)method);
         for(int i=0;i<extra;i++) b.put((byte)0);
         b.put(new byte[]{0,0,5,1});

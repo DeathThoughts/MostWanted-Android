@@ -38,7 +38,10 @@ final class EaHuff {
     static byte[] decode(byte[] b,int expected) {
         if(b.length<22 || b[0]!='H' || b[1]!='U' || b[2]!='F' || b[3]!='F')
             throw bad("invalid wrapper");
-        int size=le32(b,8), encoded=le32(b,12);
+        int size=le32(b,8), payload=le32(b,12);
+        // HUFF counts only the compressed payload, unlike the JDLZ wrapper.
+        if (payload < 6 || payload > b.length - 16) throw bad("invalid compressed size");
+        int encoded=payload+16;
         if(size<0 || size>0xffffff || size!=expected || encoded<22 || encoded>b.length)
             throw bad("invalid wrapper sizes");
         Bits in=new Bits(b,16,encoded);
