@@ -59,6 +59,18 @@ struct Options {
     bool cheat_drag_shift = false;    // the gears shift by themselves in drag races, from the next race
     bool force_subtitles = true;     // enable movie subtitles regardless of the disc language
     bool police_subtitles = true;    // cop radio subtitles from a transcript table, src/common/speech_subtitles.cpp
+    // the other speech categories of a table (category=calls / gameplay); no bank of them is mapped yet, so they have
+    // no menu row, only the settings file's key
+    bool call_subtitles = true;
+    bool gameplay_subtitles = true;
+    // how the speech subtitles look (src/common/speech_subtitles.cpp): 0 CLASSIC, 1 MODERN, 2 FULL COLOR
+    uint32_t subtitle_style = 1;
+    uint32_t subtitle_size = 100;        // percent of the base size
+    uint32_t subtitle_background = 55;   // the box's opacity, percent (CLASSIC draws none)
+    uint32_t subtitle_position = 80;     // the lowest row's centre, percent of the screen's height
+    bool subtitle_outline = true;        // a dark outline and shadow round the letters
+    bool subtitle_names = true;          // the speaker's name before the line
+    bool subtitle_colors = true;         // the speaker's colour
     bool skip_movies = false;         // the movies end as they start, src/game/game.cpp
     uint32_t audio_output = 0;  // audio::kOutputAuto, kOutputStereo, kOutputSurround or kOutputMono
     std::string language = "int";  // one of kLanguages

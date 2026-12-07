@@ -8,8 +8,13 @@
 // The table, /storage/emulated/0/MostWanted/subtitles/copspeech_ptbr.tsv, UTF-8, made from the bank by the build
 // repo's tools: a header "#copspeech-ptbr v1 bank_size=<bytes>", then one line per stream reference:
 //   offset \t duration_ms \t start_ms|end_ms|text \t start_ms|end_ms|text ...
-// Lines starting with '#' are comments. Only this header's logic is here, without the kernel or ImGui, so that
-// tools/tests/speech_subtitles_test.cpp can check it on any host.
+// Lines starting with '#' are comments, so the optional metadata rides in comment lines an older reader skips:
+//   #@offset \t speaker=<id> \t speaker_label=<name shown> \t speaker_color=#RRGGBB \t speaker_confidence=0..1
+//            \t event_id=<event> \t category=police|calls|gameplay \t channel=<radio|bullhorn|...>
+// every key optional. A speaker's name and colour come from MostWanted/subtitles/speakers.tsv (id \t name \t #RRGGBB),
+// over the built-in palette (kDefaultSpeakers), so new characters and colours need no new APK.
+// Only this header's logic is here, without the kernel or ImGui, so that tools/tests/speech_subtitles_test.cpp can
+// check it on any host.
 #pragma once
 
 #include <algorithm>
@@ -32,7 +37,38 @@ struct Line {
     uint64_t offset = 0;  // in the bank, where its SCHl header starts
     uint32_t duration_ms = 0;
     std::vector<Segment> segments;
+    // from a #@ line; empty speaker is unknown: shown without a name, in white
+    std::string speaker, label, event, category = "police", channel = "radio";
+    uint32_t color = 0;     // 0xRRGGBB + 1 << 24 when set by the line itself
+    float confidence = 0;   // 0..1, as the table's tools judged it
 };
+
+// a character's name and colour (0xRRGGBB)
+struct Speaker {
+    std::string id, name;
+    uint32_t rgb = 0xFFFFFF;
+};
+
+inline const std::vector<Speaker>& DefaultSpeakers() {
+    static const std::vector<Speaker> kDefault = {
+        {"central", "Central", 0xFFD740}, {"viatura", "Viatura", 0x448AFF}, {"cross", "Cross", 0xFF4545},
+        {"helicoptero", "Helicóptero", 0x18FFFF}, {"megafone", "Megafone", 0xFF9100}, {"mia", "Mia", 0xFF80AB},
+        {"rog", "Rog", 0xB2FF59}, {"razor", "Razor", 0xCE93D8}};
+    return kDefault;
+}
+
+inline bool ParseRgb(std::string_view s, uint32_t& out) {
+    if (!s.empty() && s[0] == '#') s.remove_prefix(1);
+    if (s.size() != 6) return false;
+    uint32_t v = 0;
+    for (char c : s) {
+        int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+        if (d < 0) return false;
+        v = v << 4 | uint32_t(d);
+    }
+    out = v;
+    return true;
+}
 
 inline bool ParseU64(std::string_view s, uint64_t& out) {
     if (s.empty() || s.size() > 19) return false;
@@ -65,6 +101,7 @@ public:
         bank_size_ = 0;
         size_t at = 0, number = 0;
         bool header = false;
+        std::vector<std::string_view> meta;
         while (at < text.size()) {
             size_t end = text.find('\n', at);
             std::string_view row = text.substr(at, end == std::string_view::npos ? std::string_view::npos : end - at);
@@ -73,6 +110,10 @@ public:
             if (!row.empty() && row.back() == '\r') row.remove_suffix(1);
             if (number == 1 && row.size() >= 3 && std::memcmp(row.data(), "\xEF\xBB\xBF", 3) == 0) row.remove_prefix(3);
             if (row.empty()) continue;
+            if (row.size() > 2 && row[0] == '#' && row[1] == '@') {
+                meta.push_back(row.substr(2));
+                continue;
+            }
             if (row[0] == '#') {
                 constexpr std::string_view kHead = "#copspeech-ptbr v1 bank_size=";
                 if (!header && row.substr(0, kHead.size()) == kHead) {
@@ -110,7 +151,37 @@ public:
                                  [](const Line& x, const Line& y) { return x.offset == y.offset; }),
                      lines_.end());
         if (lines_.empty()) return Fail(error, number, "no lines");
+        // metadata after the lines are sorted; a malformed or stray #@ line is skipped: it only loses a name
+        for (std::string_view m : meta) {
+            auto cols = Split(m, '\t');
+            uint64_t off = 0;
+            if (!ParseU64(cols[0], off)) continue;
+            Line* l = Find(off);
+            if (!l) continue;
+            for (size_t i = 1; i < cols.size(); ++i) {
+                size_t eq = cols[i].find('=');
+                if (eq == std::string_view::npos) continue;
+                std::string_view k = cols[i].substr(0, eq), v = cols[i].substr(eq + 1);
+                if (k == "speaker") l->speaker = std::string(v);
+                else if (k == "speaker_label") l->label = std::string(v);
+                else if (k == "event_id") l->event = std::string(v);
+                else if (k == "category" && !v.empty()) l->category = std::string(v);
+                else if (k == "channel" && !v.empty()) l->channel = std::string(v);
+                else if (k == "speaker_color") {
+                    uint32_t rgb = 0;
+                    if (ParseRgb(v, rgb)) l->color = rgb | 1u << 24;
+                } else if (k == "speaker_confidence") {
+                    l->confidence = float(std::strtod(std::string(v).c_str(), nullptr));
+                }
+            }
+        }
         return true;
+    }
+
+    Line* Find(uint64_t offset) {
+        auto it = std::lower_bound(lines_.begin(), lines_.end(), offset,
+                                   [](const Line& l, uint64_t v) { return l.offset < v; });
+        return it != lines_.end() && it->offset == offset ? &*it : nullptr;
     }
 
     uint64_t bank_size() const { return bank_size_; }
@@ -201,61 +272,207 @@ private:
     uint64_t last_end_ = ~0ull;
 };
 
-// What is on screen. The radio reads its next line while the last still plays, so a line found before the one
-// showing has ended waits for it, a few at most; one that would start too late is dropped.
+// The palette: the built-in speakers, then MostWanted/subtitles/speakers.tsv's rows (id \t name \t #RRGGBB) over
+// them or beside them. A bad row is skipped.
+class Speakers {
+public:
+    Speakers() : list_(DefaultSpeakers()) {}
+
+    size_t Parse(std::string_view text) {
+        size_t added = 0;
+        size_t at = 0;
+        while (at < text.size()) {
+            size_t end = text.find('\n', at);
+            std::string_view row = text.substr(at, end == std::string_view::npos ? std::string_view::npos : end - at);
+            at = end == std::string_view::npos ? text.size() : end + 1;
+            if (!row.empty() && row.back() == '\r') row.remove_suffix(1);
+            if (row.size() >= 3 && std::memcmp(row.data(), "\xEF\xBB\xBF", 3) == 0) row.remove_prefix(3);
+            if (row.empty() || row[0] == '#') continue;
+            auto cols = Split(row, '\t');
+            uint32_t rgb = 0;
+            if (cols.size() < 3 || cols[0].empty() || cols[1].empty() || !ParseRgb(cols[2], rgb)) continue;
+            Speaker sp{std::string(cols[0]), std::string(cols[1]), rgb};
+            auto it = std::find_if(list_.begin(), list_.end(), [&](const Speaker& x) { return x.id == sp.id; });
+            if (it != list_.end()) *it = sp;
+            else list_.push_back(sp);
+            ++added;
+        }
+        return added;
+    }
+
+    const Speaker* Get(std::string_view id) const {
+        for (auto& sp : list_)
+            if (sp.id == id) return &sp;
+        return nullptr;
+    }
+
+private:
+    std::vector<Speaker> list_;
+};
+
+// What a line shows: the name (empty for none) and its colour
+struct Who {
+    std::string name;
+    uint32_t rgb = 0xFFFFFF;
+    bool known = false;
+};
+
+// a speaker is named only from this confidence on; below it the line stays neutral
+inline constexpr float kMinConfidence = 0.7f;
+
+inline Who Resolve(const Line& l, const Speakers& sp) {
+    Who w;
+    if (l.speaker.empty() || l.confidence < kMinConfidence) return w;
+    const Speaker* s = sp.Get(l.speaker);
+    w.known = true;
+    w.name = !l.label.empty() ? l.label : s ? s->name : l.speaker;
+    w.rgb = (l.color >> 24) ? (l.color & 0xFFFFFF) : s ? s->rgb : 0xFFFFFF;
+    return w;
+}
+
+// One row of text on screen
+struct Shown {
+    const Line* line = nullptr;
+    std::string text, channel;
+};
+
+// What is on screen. Each channel (the cop radio, a bullhorn...) is a queue of its own and gets its own row, so that
+// transmissions at once stay apart. On one channel the game reads the next clip while the last still plays: a line
+// found before the one showing has ended waits for it, a few at most, and one that would start too late is dropped.
+// A clip of the same speaker that follows closely is the same transmission: the last words stay up through the gap
+// instead of blinking off.
 class Timeline {
 public:
     static constexpr double kHold = 0.6;      // seconds a segment stays after its end, and the line after its last
+    static constexpr double kBridge = 1.2;    // a gap up to this between two lines of one speaker keeps the text up
     static constexpr double kMaxLate = 6.0;   // a queued line later than this is stale: dropped
-    static constexpr size_t kMaxQueue = 3;
+    static constexpr size_t kMaxQueue = 4;
+    static constexpr size_t kMaxChannels = 3;
 
     void Add(const Line* line, double now) {
         if (!line) return;
+        Channel* c = Get(line->channel);
+        if (!c) return;
         double start = now;
-        double busy = EndOf(now);
+        double busy = c->EndOf(now);
         if (busy > now) start = busy;
         if (start - now > kMaxLate) return;
-        while (queue_.size() >= kMaxQueue) queue_.pop_front();
-        queue_.push_back({line, start});
+        while (c->queue.size() >= kMaxQueue) c->queue.pop_front();
+        c->queue.push_back({line, start});
     }
 
-    void Clear() { queue_.clear(); }
+    void Clear() { channels_.clear(); }
 
-    // the text to show at now, empty for none; drops what has ended
-    std::string_view Text(double now) {
-        // a line ends at its own end, or when the next one starts
-        while (!queue_.empty() && (now >= End(queue_.front()) || (queue_.size() > 1 && now >= queue_[1].start)))
-            queue_.pop_front();
-        if (queue_.empty() || now < queue_.front().start) return {};
-        const Item& it = queue_.front();
-        double t = (now - it.start) * 1000.0;
-        const auto& segs = it.line->segments;
-        for (size_t i = 0; i < segs.size(); ++i) {
-            double next = i + 1 < segs.size() ? double(segs[i + 1].start_ms) : 1e18;
-            double until = std::min(next, double(segs[i].end_ms) + kHold * 1000.0);
-            if (t >= double(segs[i].start_ms) && t < until) return segs[i].text;
+    // the rows to show at now, oldest channel first; drops what has ended
+    std::vector<Shown> Rows(double now) {
+        std::vector<Shown> out;
+        for (auto& c : channels_) {
+            Shown s = c.Text(now);
+            if (!s.text.empty()) {
+                s.channel = c.name;
+                out.push_back(s);
+            }
         }
-        return {};
+        channels_.erase(std::remove_if(channels_.begin(), channels_.end(),
+                                       [](const Channel& c) { return c.queue.empty() && c.last.empty(); }),
+                        channels_.end());
+        return out;
     }
 
-    size_t queued() const { return queue_.size(); }
+    // the first row's text alone, for the simple case
+    std::string Text(double now) {
+        auto rows = Rows(now);
+        return rows.empty() ? std::string() : rows.front().text;
+    }
+
+    size_t queued() const {
+        size_t n = 0;
+        for (auto& c : channels_) n += c.queue.size();
+        return n;
+    }
 
 private:
     struct Item {
         const Line* line;
         double start;
     };
-    static double End(const Item& it) {
+    static double LastEnd(const Item& it) {
         double ms = it.line->duration_ms;
         for (auto& s : it.line->segments) ms = std::max(ms, double(s.end_ms));
-        return it.start + ms / 1000.0 + kHold;
+        return it.start + ms / 1000.0;
     }
-    double EndOf(double now) const {
-        double end = now;
-        for (auto& it : queue_) end = std::max(end, End(it) - kHold);
-        return end;
+    struct Channel {
+        std::string name;
+        std::deque<Item> queue;
+        std::string last;  // the text that bridges a gap of the same speaker
+        const Line* last_line = nullptr;
+        double last_until = 0;
+
+        double EndOf(double now) const {
+            double end = now;
+            for (auto& it : queue) end = std::max(end, LastEnd(it));
+            return end;
+        }
+
+        Shown Text(double now) {
+            // a line ends at its own end (and a hold), or when the next one starts
+            while (!queue.empty() &&
+                   (now >= LastEnd(queue.front()) + kHold || (queue.size() > 1 && now >= queue[1].start)))
+                queue.pop_front();
+            Shown s;
+            double ends = 0;  // when the segment shown ends on its own
+            if (!queue.empty() && now >= queue.front().start) {
+                const Item& it = queue.front();
+                double t = (now - it.start) * 1000.0;
+                const auto& segs = it.line->segments;
+                for (size_t i = 0; i < segs.size(); ++i) {
+                    double next = i + 1 < segs.size() ? double(segs[i + 1].start_ms) : 1e18;
+                    double until = std::min(next, double(segs[i].end_ms) + kHold * 1000.0);
+                    if (t >= double(segs[i].start_ms) && t < until) {
+                        s.line = it.line;
+                        s.text = segs[i].text;
+                        ends = it.start + std::min(until, double(segs[i].end_ms) + kHold * 1000.0) / 1000.0;
+                        break;
+                    }
+                }
+                if (s.text.empty() && !segs.empty() && t < double(segs.front().start_ms) && last_line &&
+                    last_line->speaker == it.line->speaker && !it.line->speaker.empty() && now < last_until) {
+                    s.line = last_line;  // the next clip of the transmission has not begun speaking yet
+                    s.text = last;
+                }
+            }
+            if (s.text.empty() && last_line && now < last_until) {
+                // the gap before a queued clip of the same speaker
+                bool same = !queue.empty() && queue.front().line->speaker == last_line->speaker &&
+                            !last_line->speaker.empty() && queue.front().start - now <= kBridge;
+                if (same) {
+                    s.line = last_line;
+                    s.text = last;
+                }
+            }
+            if (!s.text.empty()) {
+                if (ends > 0) {  // a segment of its own, not a bridge
+                    last_line = s.line;
+                    last = s.text;
+                    last_until = ends + kBridge;
+                }
+            } else if (now >= last_until) {
+                last.clear();
+                last_line = nullptr;
+            }
+            return s;
+        }
+    };
+
+    Channel* Get(const std::string& name) {
+        for (auto& c : channels_)
+            if (c.name == name) return &c;
+        if (channels_.size() >= kMaxChannels) return nullptr;
+        channels_.push_back(Channel{name, {}, {}, nullptr, 0});
+        return &channels_.back();
     }
-    std::deque<Item> queue_;
+
+    std::deque<Channel> channels_;
 };
 
 }  // namespace speech

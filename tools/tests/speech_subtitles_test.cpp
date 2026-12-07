@@ -77,6 +77,63 @@ static void Synthetic() {
     CHECK(tl.queued() == 0);
 }
 
+static void Speakers() {
+    const char* table =
+        "#copspeech-ptbr v1 bank_size=100000\n"
+        "1000\t1000\t0|900|Todas as unidades, suspeito na ponte\n"
+        "#@1000\tspeaker=central\tspeaker_confidence=0.9\tevent_id=Setup_DispGoAhead\n"
+        "2000\t800\t0|700|Aqui é o 2-Delta-6, a caminho\n"
+        "#@2000\tspeaker=viatura\tspeaker_label=2-Delta-6\tspeaker_confidence=0.8\n"
+        "3000\t800\t0|700|Não vejo nada\n"
+        "#@3000\tspeaker=cross\tspeaker_confidence=0.4\n"            // too unsure: neutral
+        "4000\t800\t0|700|Encoste o carro\n"
+        "#@4000\tspeaker=megafone\tspeaker_confidence=1\tchannel=bullhorn\tspeaker_color=#123456\n"
+        "#@9999\tspeaker=central\n"                                    // no such line: skipped
+        "#@bad\n"
+        "5000\t800\t0|700|Bravo\n"
+        "#@5000\tspeaker=novo\tspeaker_confidence=1\n";
+    speech::Table t;
+    std::string err;
+    CHECK(t.Parse(table, &err));
+    speech::Speakers sp;
+    CHECK(sp.Parse("# id\tname\tcolour\nnovo\tPersonagem Novo\t#00FF00\ncentral\tDespacho\tFFD740\nruim\tsem cor\n") == 2);
+    auto who = [&](uint64_t off) { return speech::Resolve(*t.Find(off), sp); };
+    CHECK(who(1000).known && who(1000).name == "Despacho" && who(1000).rgb == 0xFFD740);
+    CHECK(t.Find(1000)->event == "Setup_DispGoAhead");
+    CHECK(who(2000).name == "2-Delta-6" && who(2000).rgb == 0x448AFF);
+    CHECK(!who(3000).known && who(3000).name.empty() && who(3000).rgb == 0xFFFFFF);
+    CHECK(who(4000).name == "Megafone" && who(4000).rgb == 0x123456);
+    CHECK(who(5000).name == "Personagem Novo" && who(5000).rgb == 0x00FF00);
+
+    // two channels at once: the radio and a bullhorn get a row each
+    speech::Timeline tl;
+    tl.Add(t.Find(1000), 0.0);
+    tl.Add(t.Find(4000), 0.2);
+    auto rows = tl.Rows(0.3);
+    CHECK(rows.size() == 2 && rows[0].channel == "radio" && rows[1].channel == "bullhorn");
+
+    // one speaker's clips read with a gap: the text stays up through it, then the next clip's text
+    speech::Timeline tr;
+    std::string sametbl = "#copspeech-ptbr v1 bank_size=100000\n"
+                          "100\t1000\t0|1000|Unidade dois\n#@100\tspeaker=central\tspeaker_confidence=1\n"
+                          "200\t1000\t300|1000|na ponte\n#@200\tspeaker=central\tspeaker_confidence=1\n"
+                          "300\t1000\t0|1000|outro\n#@300\tspeaker=viatura\tspeaker_confidence=1\n";
+    speech::Table t2;
+    CHECK(t2.Parse(sametbl, &err));
+    tr.Add(t2.Find(100), 0.0);
+    CHECK(tr.Text(0.5) == "Unidade dois");
+    tr.Add(t2.Find(200), 2.2);   // read 0.6 s after the first ended (incl. hold) and starts speaking 0.3 s in
+    CHECK(tr.Text(1.9) == "Unidade dois");   // the hold
+    CHECK(tr.Text(2.3) == "Unidade dois");   // same speaker, silence before its words: no blink
+    CHECK(tr.Text(2.6) == "na ponte");
+    CHECK(tr.Text(5.0).empty());
+    // another speaker is not bridged
+    speech::Timeline to;
+    to.Add(t2.Find(100), 0.0);
+    to.Add(t2.Find(300), 0.5);   // queued after the first
+    CHECK(to.Text(1.2) == "outro");
+}
+
 static bool ReadFile(const char* path, std::string& out) {
     std::ifstream f(path, std::ios::binary);
     if (!f) return false;
@@ -127,6 +184,7 @@ static void Real(const char* table_path, const char* bank_path) {
 
 int main(int argc, char** argv) {
     Synthetic();
+    Speakers();
     if (argc == 3) Real(argv[1], argv[2]);
     std::printf(g_fail ? "%d failures\n" : "all passed\n", g_fail);
     return g_fail != 0;

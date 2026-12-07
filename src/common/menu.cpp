@@ -102,6 +102,12 @@ const char* const kReflectionRateNames[] = {"FULL", "HALF", "QUARTER", "OFF"};
 // Options::texture_resolution: the texture packs' images at most this many texels across, 0 as installed
 constexpr uint32_t kTextureResolutions[] = {512, 1024, 2048, 0};
 const char* const kTextureResolutionNames[] = {"512", "1024", "2048", "MAX"};
+// the speech subtitles' look, src/common/speech_subtitles.cpp
+constexpr uint32_t kSubStyles[] = {0, 1, 2};
+const char* const kSubStyleNames[] = {"CLASSIC", "MODERN", "FULL COLOR"};
+constexpr uint32_t kSubSizes[] = {60, 80, 100, 120, 140, 170, 200};
+constexpr uint32_t kSubBackgrounds[] = {0, 25, 40, 55, 70, 85, 100};
+constexpr uint32_t kSubPositions[] = {60, 65, 70, 75, 80, 85, 90};
 // the counter's place on the screen, Options::fps_position; top centre is under the settings gear
 enum FpsPosition : uint32_t { kFpsTop, kFpsTopLeft, kFpsTopRight, kFpsBottomLeft, kFpsBottom, kFpsBottomRight };
 constexpr uint32_t kFpsPositions[] = {kFpsTop, kFpsTopLeft, kFpsTopRight, kFpsBottomLeft, kFpsBottom, kFpsBottomRight};
@@ -254,7 +260,8 @@ enum RowId { kRenderResolution, kMaxFps, kVsync, kFpsCounter, kAniso, kAudioOutp
              kReflections, kParticles, kRain, kRainDrops, kShadows, kRoadReflections,
              kCheatNos, kCheatSpeedbreaker, kCheatCash, kCheatNoPolice, kCheatUnlockAll,
              kSkipMovies, kYellowTint, kNightMode, kMotionBlur, kShaderPreload, kCheatDragShift, kCheatNoTraffic,
-             kTexturePacks, kTextureResolution, kForceSubtitles, kPoliceSubtitles };
+             kTexturePacks, kTextureResolution, kForceSubtitles, kPoliceSubtitles,
+             kSubStyle, kSubSize, kSubBackground, kSubPosition, kSubOutline, kSubNames, kSubColors };
 
 using rows::Kind;
 using rows::Row;
@@ -308,6 +315,13 @@ constexpr Row kGeneralRows[] = {
     {Kind::Value, kSkipMovies, "SKIP MOVIES"},
     {Kind::Value, kForceSubtitles, "FORCE SUBTITLES"},
     {Kind::Value, kPoliceSubtitles, "POLICE RADIO SUBTITLES"},
+    {Kind::Value, kSubStyle, "SUBTITLE STYLE"},
+    {Kind::Value, kSubSize, "SUBTITLE SIZE"},
+    {Kind::Value, kSubBackground, "SUBTITLE BACKGROUND"},
+    {Kind::Value, kSubPosition, "SUBTITLE POSITION"},
+    {Kind::Value, kSubOutline, "SUBTITLE OUTLINE"},
+    {Kind::Value, kSubNames, "SPEAKER NAMES"},
+    {Kind::Value, kSubColors, "SPEAKER COLORS"},
 };
 
 // the panel's alone: the game's options menu (src/game/options_menu.cpp) shows no section of it
@@ -398,6 +412,9 @@ bool* ToggleFlag(Settings& s, int id) {
         case kSkipMovies: return &o.skip_movies;
         case kForceSubtitles: return &o.force_subtitles;
         case kPoliceSubtitles: return &o.police_subtitles;
+        case kSubOutline: return &o.subtitle_outline;
+        case kSubNames: return &o.subtitle_names;
+        case kSubColors: return &o.subtitle_colors;
         default: return nullptr;
     }
 }
@@ -483,6 +500,18 @@ void StepInputRow(int id, int step, char (&text)[64]) {
             // floating sticks come where the thumb lands, fixed ones stay where they are drawn
             if (step) touch::StepStickMode(step);
             std::snprintf(text, sizeof(text), "%s", touch::StickModeName());
+            break;
+        case kSubStyle:
+            std::snprintf(text, sizeof(text), "%s", kSubStyleNames[StepTable(kSubStyles, o.subtitle_style, step)]);
+            break;
+        case kSubSize:
+            std::snprintf(text, sizeof(text), "%u%%", kSubSizes[StepTable(kSubSizes, o.subtitle_size, step)]);
+            break;
+        case kSubBackground:
+            std::snprintf(text, sizeof(text), "%u%%", kSubBackgrounds[StepTable(kSubBackgrounds, o.subtitle_background, step)]);
+            break;
+        case kSubPosition:
+            std::snprintf(text, sizeof(text), "%u%%", kSubPositions[StepTable(kSubPositions, o.subtitle_position, step)]);
             break;
         case kTouchOpacity:
             if (step) touch::StepOpacity(step);
