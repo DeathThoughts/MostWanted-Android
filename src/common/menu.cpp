@@ -260,7 +260,7 @@ enum RowId { kRenderResolution, kMaxFps, kVsync, kFpsCounter, kAniso, kAudioOutp
              kReflections, kParticles, kRain, kRainDrops, kShadows, kRoadReflections,
              kCheatNos, kCheatSpeedbreaker, kCheatCash, kCheatNoPolice, kCheatUnlockAll,
              kSkipMovies, kYellowTint, kNightMode, kMotionBlur, kShaderPreload, kCheatDragShift, kCheatNoTraffic,
-             kTexturePacks, kTextureResolution, kForceSubtitles, kPoliceSubtitles,
+             kTexturePacks, kTextureResolution, kForceSubtitles, kPoliceSubtitles, kCallSubtitles,
              kSubStyle, kSubSize, kSubBackground, kSubPosition, kSubOutline, kSubNames, kSubColors };
 
 using rows::Kind;
@@ -315,6 +315,7 @@ constexpr Row kGeneralRows[] = {
     {Kind::Value, kSkipMovies, "SKIP MOVIES"},
     {Kind::Value, kForceSubtitles, "FORCE SUBTITLES"},
     {Kind::Value, kPoliceSubtitles, "POLICE RADIO SUBTITLES"},
+    {Kind::Value, kCallSubtitles, "PHONE CALL SUBTITLES"},
     {Kind::Value, kSubStyle, "SUBTITLE STYLE"},
     {Kind::Value, kSubSize, "SUBTITLE SIZE"},
     {Kind::Value, kSubBackground, "SUBTITLE BACKGROUND"},
@@ -412,6 +413,7 @@ bool* ToggleFlag(Settings& s, int id) {
         case kSkipMovies: return &o.skip_movies;
         case kForceSubtitles: return &o.force_subtitles;
         case kPoliceSubtitles: return &o.police_subtitles;
+        case kCallSubtitles: return &o.call_subtitles;
         case kSubOutline: return &o.subtitle_outline;
         case kSubNames: return &o.subtitle_names;
         case kSubColors: return &o.subtitle_colors;
