@@ -653,17 +653,24 @@ public class ModsActivity extends Activity {
         if (!ready() || (dialog != null && dialog.isShowing())) return;
         String msg = getString(R.string.mods_bulk_confirm, uris.size(), TexturePacks.max);
         if (ModInstaller.gameRunning(this)) msg += "\n\n" + getString(R.string.mods_game_closes);
+        CheckBox replace = new CheckBox(this);
+        replace.setText(R.string.mods_bulk_replace);
+        replace.setChecked(false);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), dp(8));
+        box.addView(replace);
         dialog = new AlertDialog.Builder(this).setTitle(R.string.mods_install)
-                .setMessage(msg).setCancelable(false)
-                .setPositiveButton(R.string.mods_install, (d,w) -> installBatch(uris))
+                .setMessage(msg).setView(box).setCancelable(false)
+                .setPositiveButton(R.string.mods_install, (d,w) -> installBatch(uris, !replace.isChecked()))
                 .setNegativeButton(android.R.string.cancel, null).show();
     }
 
-    private void installBatch(List<Uri> uris) {
+    private void installBatch(List<Uri> uris, boolean keepExisting) {
         cancelled = false;
         dialog = progress(getString(R.string.mods_bulk_title), R.string.mods_converting, false);
         new Thread(() -> {
-            List<String> done = new ArrayList<>(), failed = new ArrayList<>();
+            List<String> done = new ArrayList<>(), failed = new ArrayList<>(), skipped = new ArrayList<>();
             File dir = new File(getCacheDir(), "mods");
             dir.mkdirs();
             for (int i = 0; i < uris.size(); i++) {
@@ -687,8 +694,9 @@ public class ModsActivity extends Activity {
                         Log.i(TAG, line);
                         if (line.startsWith("car ") || line.startsWith("pack "))
                             runOnUiThread(() -> { if (!isDestroyed()) progressText.setText(label + "\n" + line); });
-                    }, true);
+                    }, keepExisting);
                     done.addAll(r.done);
+                    for (String f : r.skipped) skipped.add(name + ": " + f);
                     for (String f : r.failed) failed.add(name + ": " + f);
                 } catch (CarConverter.Failure e) {
                     failed.add(name + ": " + explain(e));
@@ -707,11 +715,25 @@ public class ModsActivity extends Activity {
                 if (isDestroyed()) return;
                 dialog.dismiss();
                 showInstalled();
-                String msg = getString(R.string.mods_done_pack, done.size());
-                if (!done.isEmpty()) msg += "\n" + TextUtils.join("\n", done);
-                if (!failed.isEmpty()) msg += "\n\n" + getString(R.string.mods_pack_failed, TextUtils.join("\n", failed));
+                String[] tabs = {
+                    getString(R.string.mods_bulk_installed, done.size()),
+                    getString(R.string.mods_bulk_skipped, skipped.size()),
+                    getString(R.string.mods_bulk_failed, failed.size())
+                };
+                String[] detail = {TextUtils.join("\n", done), TextUtils.join("\n", skipped), TextUtils.join("\n", failed)};
+                String report = tabs[0] + "\n" + detail[0] + "\n\n" + tabs[1] + "\n" + detail[1] + "\n\n" + tabs[2] + "\n" + detail[2];
+                File logs = new File(new File(Environment.getExternalStorageDirectory(), MostWantedActivity.SHARED), "logs");
+                try {
+                    logs.mkdirs();
+                    Files.write(new File(logs, "bulk-install.txt").toPath(), report.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                } catch (IOException e) { Log.w(TAG, "bulk report", e); }
+                Log.i(TAG, tabs[0] + "; " + tabs[1] + "; " + tabs[2]);
                 dialog = new AlertDialog.Builder(this).setTitle(R.string.mods_bulk_title)
-                        .setMessage(msg).setPositiveButton(android.R.string.ok, null).show();
+                        .setItems(tabs, (d, which) -> {
+                            dialog = new AlertDialog.Builder(this).setTitle(tabs[which])
+                                    .setMessage(detail[which].isEmpty() ? "—" : detail[which])
+                                    .setPositiveButton(android.R.string.ok, null).show();
+                        }).setPositiveButton(android.R.string.ok, null).show();
             });
         }, "ModBulkInstall").start();
     }

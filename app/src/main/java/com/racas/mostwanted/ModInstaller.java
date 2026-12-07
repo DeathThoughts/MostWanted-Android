@@ -98,6 +98,7 @@ final class ModInstaller {
     static final class Installed {
         final List<String> done = new ArrayList<>();
         final List<String> failed = new ArrayList<>();
+        final List<String> skipped = new ArrayList<>();
     }
 
     // from the archive to the garage, every car in it, then the game's files again, once. A car that will not go in leaves the
@@ -123,9 +124,9 @@ final class ModInstaller {
         Installed result = new Installed();
         // texture packs (TexturePacks), each a folder of its own; the cars' files are not touched by them
         if (!TexturePacks.packPaths(files.keySet()).isEmpty()) {
-            result.done.addAll(TexturePacks.install(context, files, log, keepExisting, result.failed));
+            result.done.addAll(TexturePacks.install(context, files, log, keepExisting, result.skipped));
             if (paths.isEmpty()) {
-                if (result.done.isEmpty() && result.failed.isEmpty()) throw new CarConverter.Failure(CarConverter.Failure.Reason.NO_CAR, "a texture pack whose images are not in it");
+                if (result.done.isEmpty() && result.failed.isEmpty() && result.skipped.isEmpty()) throw new CarConverter.Failure(CarConverter.Failure.Reason.NO_CAR, "a texture pack whose images are not in it");
                 return result;
             }
         }
@@ -140,7 +141,7 @@ final class ModInstaller {
                     Map<String, byte[]> carFiles = CarConverter.carFiles(files, path);
                     String resolved = CarConverter.resolveCarName(carFiles, path);
                     if (keepExisting && new File(new File(new File(modsDir(), GARAGE), resolved), INFO).isFile()) {
-                        result.failed.add(resolved + " (already installed)");
+                        result.skipped.add(resolved);
                         continue;
                     }
                     CarConverter.Package pack = CarConverter.convert(disc, carFiles, path, CarConverter.MAX_TEXTURES_KB, log);
@@ -152,10 +153,10 @@ final class ModInstaller {
                 } catch (CarConverter.Failure e) {
                     log.accept(car + ": " + e.getMessage());
                     if (first == null) first = e;
-                    result.failed.add(car);
+                    result.failed.add(car + ": " + e.getMessage());
                 } catch (OutOfMemoryError e) {
                     log.accept(car + ": out of memory");
-                    result.failed.add(car);
+                    result.failed.add(car + ": out of memory");
                     if (first == null) first = new CarConverter.Failure(CarConverter.Failure.Reason.UNSUPPORTED, car + ": out of memory");
                 }
             }

@@ -121,7 +121,7 @@ final class TexturePacks {
             log.accept("pack " + (n + 1) + "/" + jsons.size() + ": " + name);
             String id = name.replaceAll("[^A-Za-z0-9._ -]", "_").trim();
             if (keepExisting && new File(root, id).exists()) {
-                skipped.add(name + " (already installed)");
+                skipped.add(name);
                 continue;
             }
             File work = new File(root, ".new_" + id);

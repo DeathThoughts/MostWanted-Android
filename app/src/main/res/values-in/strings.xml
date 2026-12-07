@@ -106,6 +106,10 @@
     <string name="mods_remove_pack_text">Hapus %1$s? Tekstur asli game akan kembali.</string>
     <string name="mods_remove_text">Hapus %1$s? Save game tetap ada, tetapi mobil ini keluar dari daftar mobilnya.</string>
     <string name="mods_bulk_title">Instal banyak mod</string>
-    <string name="mods_bulk_confirm">Instal %1$d arsip? Mod yang sudah ada dilewati. Paket tekstur memakai batas %2$d px saat ini.</string>
+    <string name="mods_bulk_confirm">Instal %1$d arsip? Mod yang sudah ada dilewati kecuali opsi ganti dipilih. Paket tekstur memakai batas %2$d px saat ini.</string>
     <string name="mods_bulk_remaining">%1$d arsip belum diproses.</string>
+    <string name="mods_bulk_replace">Ganti mod yang sudah ada</string>
+    <string name="mods_bulk_installed">Terpasang: %1$d</string>
+    <string name="mods_bulk_skipped">Sudah terpasang: %1$d</string>
+    <string name="mods_bulk_failed">Gagal: %1$d</string>
 </resources>
