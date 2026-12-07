@@ -82,8 +82,10 @@ speech::Speakers g_speakers;  // written once in Setup, before g_state turns 1
 std::atomic<int> g_logged{0}, g_missed{0};
 
 // A diagnostic for the radio's timing: the game reads a clip seconds before it plays it, out of order, and sometimes
-// never plays it, so the read alone cannot time the text. Where the game keeps how far it has played a clip is found
-// by scanning guest memory for words that point into the clips read last and logging those that change.
+// never plays it, so the read alone cannot time the text. A long clip streams through a ring the decoder walks (found
+// by the first probe); a short one is loaded whole into a sample pool and played from a table of 0x40 byte voices
+// holding its start. This finds those voices (words pointing at the start of a clip read last, by a scan of guest
+// memory each second) and logs each voice's 16 words whenever they change, to find which word is its play position.
 struct Clip {
     uint32_t id, buf, n;
     double t;
@@ -92,70 +94,88 @@ std::mutex g_clips_lock;
 std::deque<Clip> g_clips;
 std::atomic<uint32_t> g_clip_id{0};
 std::atomic<int> g_probe_lines{0};
-constexpr int kProbeLines = 6000;
+constexpr int kProbeLines = 9000;
 
 void ProbeLoop() {
-    std::unordered_map<uint32_t, uint64_t> last;  // address -> clip id << 32 | offset
     const uint8_t* base = static_cast<const uint8_t*>(kernel::HostPtr(0));
-    uint32_t scans = 0;
+    struct Slot {
+        uint32_t words[16] = {};
+        double seen = 0;
+    };
+    std::unordered_map<uint32_t, Slot> slots;  // a voice's 0x40 byte entry by address
+    double next_scan = 0;
     while (g_probe_lines.load() < kProbeLines) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(120));
-        std::vector<Clip> clips;
-        {
-            std::lock_guard<std::mutex> lock(g_clips_lock);
-            double now = Wall();
-            for (auto& c : g_clips)
-                if (now - c.t < 30) clips.push_back(c);
-        }
-        if (clips.empty()) {
-            last.clear();
-            continue;
-        }
-        uint32_t lo = UINT32_MAX, hi = 0;
-        for (auto& c : clips) {
-            lo = std::min(lo, c.buf);
-            hi = std::max(hi, c.buf + c.n + 0x200);
-        }
-        std::unordered_map<uint32_t, uint64_t> seen;
-        auto scan = [&](uint32_t from, uint64_t to) {
-            for (uint64_t page = from; page < to; page += mem::kPage) {
-                if (!mem::IsCommitted(uint32_t(page))) continue;
-                const uint8_t* p = base + page;
-                for (uint32_t i = 0; i < mem::kPage; i += 4) {
-                    uint32_t v;
-                    std::memcpy(&v, p + i, 4);
-                    if (v < lo || v >= hi) continue;
-                    uint32_t at = uint32_t(page) + i;
-                    for (auto& c : clips) {
-                        if (v < c.buf || v >= c.buf + c.n + 0x200) continue;
-                        bool inside = false;  // the sound data itself
-                        for (auto& d : clips) inside |= at >= d.buf && at < d.buf + d.n;
-                        if (!inside && seen.size() < 4096) seen[at] = uint64_t(c.id) << 32 | (v - c.buf);
-                        break;
-                    }
-                }
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        const double now = Wall();
+        if (now >= next_scan) {
+            next_scan = now + 1.0;
+            std::vector<Clip> clips;
+            {
+                std::lock_guard<std::mutex> lock(g_clips_lock);
+                for (auto& c : g_clips)
+                    if (now - c.t < 30) clips.push_back(c);
             }
-        };
-        scan(mem::kUserLow, mem::kUserHigh);
-        scan(mem::kContiguousBase, uint64_t(mem::kContiguousBase) + mem::kPhysicalSize);
-        scan(mem::kSystemBase, uint64_t(mem::kSystemBase) + mem::kSystemSize);
-        int budget = 48;
-        for (auto& [at, v] : seen) {
-            auto it = last.find(at);
-            if (it != last.end() && it->second == v) continue;
-            if (budget-- <= 0 || g_probe_lines.fetch_add(1) >= kProbeLines) break;
-            LOGR("speech: probe %08X = #%u+0x%X%s", at, uint32_t(v >> 32), uint32_t(v), it == last.end() ? " new" : "");
+            if (!clips.empty()) {
+                uint32_t lo = UINT32_MAX, hi = 0;
+                for (auto& c : clips) {
+                    lo = std::min(lo, c.buf);
+                    hi = std::max(hi, c.buf + 0x40);
+                }
+                auto scan = [&](uint32_t from, uint64_t to) {
+                    for (uint64_t page = from; page < to; page += mem::kPage) {
+                        if (!mem::IsCommitted(uint32_t(page))) continue;
+                        const uint8_t* p = base + page;
+                        for (uint32_t i = 0; i < mem::kPage; i += 4) {
+                            uint32_t v;
+                            std::memcpy(&v, p + i, 4);
+                            if (v < lo || v >= hi) continue;
+                            uint32_t at = uint32_t(page) + i;
+                            for (auto& c : clips) {
+                                if (v < c.buf || v >= c.buf + 0x40) continue;
+                                bool inside = false;  // the sound data itself
+                                for (auto& d : clips) inside |= at >= d.buf && at < d.buf + d.n;
+                                if (inside) break;
+                                uint32_t entry = at & ~0x3Fu;
+                                auto it = slots.find(entry);
+                                if (it == slots.end() && slots.size() < 64) {
+                                    slots[entry].seen = now;
+                                    if (g_probe_lines.fetch_add(1) < kProbeLines)
+                                        LOGR("speech: voice %08X (word at +0x%X) holds #%u+0x%X", entry, at - entry, c.id,
+                                             v - c.buf);
+                                } else if (it != slots.end()) {
+                                    it->second.seen = now;
+                                }
+                                break;
+                            }
+                        }
+                    }
+                };
+                scan(mem::kContiguousBase, uint64_t(mem::kContiguousBase) + mem::kPhysicalSize);
+                scan(mem::kUserLow, mem::kUserHigh);
+            }
+            for (auto it = slots.begin(); it != slots.end();)
+                it = now - it->second.seen > 90 ? slots.erase(it) : std::next(it);
         }
-        if (++scans % 50 == 1) LOGR("speech: probe scan %u, %zu pointers into %zu clips", scans, seen.size(), clips.size());
-        last = std::move(seen);
+        for (auto& [entry, slot] : slots) {
+            if (!mem::IsCommitted(entry)) continue;
+            uint32_t w[16];
+            std::memcpy(w, base + entry, sizeof(w));
+            if (std::memcmp(w, slot.words, sizeof(w)) == 0) continue;
+            std::memcpy(slot.words, w, sizeof(w));
+            if (g_probe_lines.fetch_add(1) >= kProbeLines) break;
+            LOGR("speech: voice %08X: %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X",
+                 entry, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9], w[10], w[11], w[12], w[13], w[14],
+                 w[15]);
+        }
     }
     LOGR("speech: probe done");
 }
 
 uint32_t NoteClip(const uint8_t* bytes, uint32_t n) {
-    if (!bytes || g_probe_lines.load() >= kProbeLines) return 0;
+    if (!bytes) return 0;
     uint32_t buf = uint32_t(bytes - static_cast<const uint8_t*>(kernel::HostPtr(0)));
     uint32_t id = g_clip_id.fetch_add(1) + 1;
+    if (g_probe_lines.load() >= kProbeLines) return id;
     {
         std::lock_guard<std::mutex> lock(g_clips_lock);
         g_clips.push_back({id, buf, n, Wall()});

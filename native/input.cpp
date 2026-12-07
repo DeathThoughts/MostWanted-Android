@@ -469,9 +469,10 @@ void ApplyBinds(SDL_Gamepad* pad, Pad& p,
         pad ? SDL_GetGamepadBindings(pad, &count) : nullptr;
 
     const Pad physical = p; // capture before any destination or source is cleared
-    // An override removes the destination's old default input.
+    // An override removes the destination's old default input, but for the sticks' directions: a button bound to
+    // steer adds to the stick, which keeps steering (the stick was dead once the dpad was bound to it)
     for (size_t a = 0; a < kPadCount; ++a)
-        if (binds[a].kind) Clear(p, kPadActions[a].code);
+        if (binds[a].kind && kPadActions[a].code < kFirstStick) Clear(p, kPadActions[a].code);
 
     // A claimed physical input stops pressing its original action.
     for (const Source& source : binds) {
@@ -600,18 +601,24 @@ Pad Poll(int port) {
         SDL_Gamepad* pad = port >= 0 && port < 4 ? g_pads[port] : nullptr;
         ApplyBinds(pad, p, binds, port == 0);
     }
+    const int16_t bound_lx = p.lx, bound_ly = p.ly;
     bool analog = std::any_of(std::begin(p.analog), std::end(p.analog), [](uint8_t a) { return a > 0x20; });
     if (p.buttons || analog || pushed(p.lx) || pushed(p.ly) || pushed(p.rx) || pushed(p.ry)) touch::PadUsed();
     touch::Apply(port, p);
+    const int16_t touch_lx = p.lx, touch_ly = p.ly;
     if (app::kGame.pad) app::kGame.pad(port, p);
     static std::atomic<int> stick_logged{0};
     if (!menu && (pushed(raw_lx) || pushed(raw_ly) || pushed(p.lx) || pushed(p.ly))) {
         static std::atomic<int64_t> last{0};
         const int64_t now = int64_t(SDL_GetTicks());
-        if (now - last.load() > 2000 && stick_logged.fetch_add(1) < 20) {
+        if (now - last.load() > 2000 && stick_logged.fetch_add(1) < 40) {
             last = now;
-            LOGR("input: port %d left stick %d %d from the controller, %d %d to the game; triggers %u %u", port, raw_lx,
-                 raw_ly, p.lx, p.ly, p.analog[6], p.analog[7]);
+            std::string bound;
+            for (size_t a = 0; a < kPadCount; ++a)
+                if (binds[a].kind) bound += std::string(" ") + kPadActions[a].action.id + "=" + SourceText(binds[a]);
+            LOGR("input: port %d left stick %d %d from the controller, %d %d bound, %d %d touch, %d %d to the game; "
+                 "triggers %u %u; binds:%s", port, raw_lx, raw_ly, bound_lx, bound_ly, touch_lx, touch_ly, p.lx, p.ly,
+                 p.analog[6], p.analog[7], bound.empty() ? " none" : bound.c_str());
         }
     }
     return p;
@@ -706,6 +713,7 @@ void PadBind(size_t action, const std::string& source) {
     if (action >= kPadCount) return;
     Source wanted = ParseSource(source);
     if (!source.empty() && !wanted.kind) return;
+    LOGR("input: %s bound to %s", kPadActions[action].action.id, source.empty() ? "its default" : source.c_str());
 
     {
         // Same lock order as ApplyBinds: controller state before binds.
@@ -780,6 +788,7 @@ void PadBind(size_t action, const std::string& source) {
 }
 
 void ResetPadBindings() {
+    LOGR("input: controller bindings reset");
     game::Opt().pad.clear();
     LoadPadBindings();
     app::Save();
@@ -803,16 +812,16 @@ std::string PressedPadInput() {
     // movement would have passed the old 20000-unit threshold.
     for (SDL_Gamepad* pad : g_pads) {
         if (!pad) continue;
-        if (LogicalTriggerValue(pad, 5, false) > 0.12f)
-            return SourceText({'t', 5});
-        if (LogicalTriggerValue(pad, 4, false) > 0.12f)
-            return SourceText({'t', 4});
+        if (LogicalTriggerValue(pad, 6, false) > 0.12f)
+            return SourceText({'t', 6});
+        if (LogicalTriggerValue(pad, 7, false) > 0.12f)
+            return SourceText({'t', 7});
     }
 
-    if (LogicalTriggerValue(nullptr, 5, true) > 0.12f)
-        return SourceText({'t', 5});
-    if (LogicalTriggerValue(nullptr, 4, true) > 0.12f)
-        return SourceText({'t', 4});
+    if (LogicalTriggerValue(nullptr, 6, true) > 0.12f)
+        return SourceText({'t', 6});
+    if (LogicalTriggerValue(nullptr, 7, true) > 0.12f)
+        return SourceText({'t', 7});
 
     for (SDL_Gamepad* pad : g_pads) {
         SDL_Joystick* joy =
