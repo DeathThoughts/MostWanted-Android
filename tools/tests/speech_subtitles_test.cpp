@@ -95,6 +95,11 @@ static void Speakers() {
     speech::Table t;
     std::string err;
     CHECK(t.Parse(table, &err));
+    speech::Table nis;
+    CHECK(nis.Parse("#nisaudio-ptbr v1 bank_size=5000\n100\t30000\t0|2000|Fala\n#@100\tcategory=gameplay\tchannel=nis\n", &err));
+    CHECK(nis.name() == "nisaudio-ptbr" && nis.bank_size() == 5000 && nis.Find(100)->category == "gameplay");
+    CHECK(!nis.Parse("#qualquer coisa v1 bank_size=5\n", &err));  // a name with a space is no header
+    CHECK(t.name() == "copspeech-ptbr");
     speech::Speakers sp;
     CHECK(sp.Parse("# id\tname\tcolour\nnovo\tPersonagem Novo\t#00FF00\ncentral\tDespacho\tFFD740\nruim\tsem cor\n") == 2);
     auto who = [&](uint64_t off) { return speech::Resolve(*t.Find(off), sp); };

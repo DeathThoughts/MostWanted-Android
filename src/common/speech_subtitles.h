@@ -5,8 +5,9 @@
 // that archive maps back to a bank offset and from it to the transcript (src/common/speech_subtitles.cpp hooks the
 // reads, sdk/runtime/kernel/files.cpp calls it).
 //
-// The table, /storage/emulated/0/MostWanted/subtitles/copspeech_ptbr.tsv, UTF-8, made from the bank by the build
-// repo's tools: a header "#copspeech-ptbr v1 bank_size=<bytes>", then one line per stream reference:
+// The tables, every *.tsv in /storage/emulated/0/MostWanted/subtitles but speakers.tsv (copspeech_ptbr.tsv for the
+// cop radio, nisaudio_ptbr.tsv for the in-game cutscenes...), UTF-8, made from each bank by the build repo's tools: a
+// header "#<bank> v1 bank_size=<bytes>", then one line per stream reference:
 //   offset \t duration_ms \t start_ms|end_ms|text \t start_ms|end_ms|text ...
 // Lines starting with '#' are comments, so the optional metadata rides in comment lines an older reader skips:
 //   #@offset \t speaker=<id> \t speaker_label=<name shown> \t speaker_color=#RRGGBB \t speaker_confidence=0..1
@@ -115,9 +116,12 @@ public:
                 continue;
             }
             if (row[0] == '#') {
-                constexpr std::string_view kHead = "#copspeech-ptbr v1 bank_size=";
-                if (!header && row.substr(0, kHead.size()) == kHead) {
-                    if (!ParseU64(row.substr(kHead.size()), bank_size_) || !bank_size_) return Fail(error, number, "bank size");
+                // "#<bank name> v1 bank_size=<bytes>": copspeech-ptbr, nisaudio-ptbr, ...
+                constexpr std::string_view kHead = " v1 bank_size=";
+                size_t h = row.find(kHead);
+                if (!header && h != std::string_view::npos && h > 1 && row.find(' ') == h) {
+                    if (!ParseU64(row.substr(h + kHead.size()), bank_size_) || !bank_size_) return Fail(error, number, "bank size");
+                    name_ = std::string(row.substr(1, h - 1));
                     header = true;
                 }
                 continue;
@@ -185,6 +189,7 @@ public:
     }
 
     uint64_t bank_size() const { return bank_size_; }
+    const std::string& name() const { return name_; }
     const std::vector<Line>& lines() const { return lines_; }
 
     // the first line starting in [lo, hi)
@@ -201,6 +206,7 @@ private:
         return false;
     }
     uint64_t bank_size_ = 0;
+    std::string name_;
     std::vector<Line> lines_;
 };
 

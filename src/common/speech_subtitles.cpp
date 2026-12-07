@@ -7,6 +7,7 @@
 #include <cfloat>
 #include <chrono>
 #include <cstdio>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -23,7 +24,6 @@
 
 namespace {
 
-constexpr const char* kTableName = "copspeech_ptbr.tsv";
 constexpr const char* kSpeakersName = "speakers.tsv";
 
 std::filesystem::path SubtitleDir() {
@@ -33,11 +33,10 @@ std::filesystem::path SubtitleDir() {
     return app::ExeDir() / "subtitles";
 #endif
 }
-std::filesystem::path TablePath() { return SubtitleDir() / kTableName; }
 
 bool AnyCategory(const game::Options& o) { return o.police_subtitles || o.call_subtitles || o.gameplay_subtitles; }
 
-// a line's category on: police (the default), calls, gameplay; cutscenes stay the game's own (force_subtitles)
+// a line's category on: police (the default), calls, gameplay; FMV cutscenes stay the game's own (force_subtitles)
 bool CategoryOn(const speech::Line& l, const game::Options& o) {
     if (l.category == "calls") return o.call_subtitles;
     if (l.category == "gameplay") return o.gameplay_subtitles;
@@ -49,64 +48,78 @@ double Now() {
     return duration<double>(steady_clock::now().time_since_epoch()).count();
 }
 
+// a table and the bank it subtitles: written once in Setup, then read only but for the matcher (under g_lock)
+struct Bank {
+    std::string file;
+    speech::Table table;
+    speech::BankPlace place;
+    speech::Matcher matcher{nullptr};
+};
+
 // 0 not tried yet, 1 ready, 2 off for this run (no table, or no bank of its size)
 std::atomic<int> g_state{0};
 std::once_flag g_once;
-speech::Table g_table;
-speech::BankPlace g_bank;
-std::mutex g_lock;  // the matcher and the timeline: file threads add, the render thread reads
-speech::Matcher g_matcher(&g_table);
+std::deque<Bank> g_banks;  // a deque: the matchers point into their own entries
+std::mutex g_lock;         // the matchers and the timeline: file threads add, the render thread reads
 speech::Timeline g_timeline;
 speech::Speakers g_speakers;  // written once in Setup, before g_state turns 1
 std::atomic<int> g_logged{0}, g_missed{0};
 
-// once, on the first read of an archive: the table, then the bank's place in ZDIR.BIN beside the archive
+std::string ReadText(const std::filesystem::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    return f ? std::string(std::istreambuf_iterator<char>(f), {}) : std::string();
+}
+
+// once, on the first read of an archive: the tables, then each bank's place in ZDIR.BIN beside the archive
 void Setup(const std::string& archive_path) {
-    std::string text;
-    {
-        std::ifstream f(TablePath(), std::ios::binary);
-        if (!f) {
-            LOGR("speech: no subtitle table at %s, cop radio subtitles off", TablePath().string().c_str());
-            g_state = 2;
-            return;
-        }
-        text.assign(std::istreambuf_iterator<char>(f), {});
-    }
-    std::string error;
-    if (!g_table.Parse(text, &error)) {
-        LOGR("speech: subtitle table %s rejected (%s)", TablePath().string().c_str(), error.c_str());
-        g_state = 2;
-        return;
-    }
     size_t slash = archive_path.find_last_of("\\/");
     std::string zdir = (slash == std::string::npos ? std::string() : archive_path.substr(0, slash + 1)) + "ZDIR.BIN";
     std::vector<uint8_t> dir;
     if (!kernel::ReadGameFile(zdir, dir)) {
-        LOGR("speech: %s cannot be read, cop radio subtitles off", zdir.c_str());
+        LOGR("speech: %s cannot be read, speech subtitles off", zdir.c_str());
         g_state = 2;
         return;
     }
-    if (!speech::FindBySize(dir.data(), dir.size(), g_table.bank_size(), &g_bank)) {
-        LOGR("speech: no single file of %llu bytes in %s (another language's bank?), cop radio subtitles off",
-             (unsigned long long)g_table.bank_size(), zdir.c_str());
-        g_state = 2;
-        return;
+    std::error_code ec;
+    std::vector<std::filesystem::path> files;
+    for (auto& e : std::filesystem::directory_iterator(SubtitleDir(), ec)) {
+        std::string name = e.path().filename().string();
+        if (name.size() > 4 && name.compare(name.size() - 4, 4, ".tsv") == 0 && name != kSpeakersName)
+            files.push_back(e.path());
     }
-    {
-        std::ifstream f(SubtitleDir() / kSpeakersName, std::ios::binary);
-        if (f) {
-            std::string pal((std::istreambuf_iterator<char>(f)), {});
-            LOGR("speech: %zu speakers from %s", g_speakers.Parse(pal), kSpeakersName);
+    std::sort(files.begin(), files.end());
+    for (auto& path : files) {
+        Bank b;
+        b.file = path.filename().string();
+        std::string error;
+        if (!b.table.Parse(ReadText(path), &error)) {
+            LOGR("speech: table %s rejected (%s)", b.file.c_str(), error.c_str());
+            continue;
         }
+        if (!speech::FindBySize(dir.data(), dir.size(), b.table.bank_size(), &b.place)) {
+            LOGR("speech: %s: no single file of %llu bytes in %s (another language's bank?)", b.file.c_str(),
+                 (unsigned long long)b.table.bank_size(), zdir.c_str());
+            continue;
+        }
+        g_banks.push_back(std::move(b));
+        g_banks.back().matcher = speech::Matcher(&g_banks.back().table);
     }
-    size_t shown = 0, named = 0;
-    for (auto& l : g_table.lines()) {
-        shown += !l.segments.empty();
-        named += speech::Resolve(l, g_speakers).known;
+    if (g_banks.empty()) {
+        LOGR("speech: no subtitle table for this disc in %s, speech subtitles off", SubtitleDir().string().c_str());
+        g_state = 2;
+        return;
     }
-    LOGR("speech: %zu lines with a named speaker", named);
-    LOGR("speech: %zu lines (%zu with text), bank in ZZDATA%u.BIN at 0x%llX", g_table.lines().size(), shown,
-         g_bank.archive, (unsigned long long)g_bank.start);
+    std::string pal = ReadText(SubtitleDir() / kSpeakersName);
+    if (!pal.empty()) LOGR("speech: %zu speakers from %s", g_speakers.Parse(pal), kSpeakersName);
+    for (auto& b : g_banks) {
+        size_t shown = 0, named = 0;
+        for (auto& l : b.table.lines()) {
+            shown += !l.segments.empty();
+            named += speech::Resolve(l, g_speakers).known;
+        }
+        LOGR("speech: %s: %zu lines (%zu with text, %zu named), bank in ZZDATA%u.BIN at 0x%llX", b.file.c_str(),
+             b.table.lines().size(), shown, named, b.place.archive, (unsigned long long)b.place.start);
+    }
     g_state = 1;
 }
 
@@ -120,26 +133,29 @@ void OnGuestFileRead(const std::string& xbox, uint64_t pos, uint32_t n, const ui
     int archive = speech::ArchiveIndex(xbox);
     if (archive < 0) return;
     if (g_state.load(std::memory_order_acquire) == 0) std::call_once(g_once, Setup, xbox);
-    if (g_state.load(std::memory_order_acquire) != 1 || uint32_t(archive) != g_bank.archive) return;
-    uint64_t end = pos + n, lo = g_bank.start, hi = g_bank.start + g_bank.size;
-    if (end <= lo || pos >= hi) return;
-    // the part inside the bank, in bank offsets
-    uint64_t from = std::max(pos, lo), to = std::min(end, hi);
-    const uint8_t* bytes = data ? data + (from - pos) : nullptr;
-    std::lock_guard<std::mutex> lock(g_lock);
-    const speech::Line* line = g_matcher.OnRead(from - lo, to - from, bytes);
-    if (line && !CategoryOn(*line, game::Opt())) line = nullptr;
-    if (line) {
-        g_timeline.Add(line, Now());
-        if (g_logged.fetch_add(1) < 300)
-            LOGR("speech: line at 0x%llX (read 0x%llX+0x%llX) %ums [%s %.2f]: %s", (unsigned long long)line->offset,
-                 (unsigned long long)(from - lo), (unsigned long long)(to - from), line->duration_ms,
-                 line->speaker.empty() ? "?" : line->speaker.c_str(), double(line->confidence),
-                 line->segments.empty() ? "(no text)" : line->segments.front().text.c_str());
-    } else if (from - lo != 0 && g_missed.fetch_add(1) < 100) {
-        // the reads that start no line: their sizes and places tell how the game streams speech
-        LOGR("speech: read 0x%llX+0x%llX starts no line", (unsigned long long)(from - lo),
-             (unsigned long long)(to - from));
+    if (g_state.load(std::memory_order_acquire) != 1) return;
+    for (Bank& bank : g_banks) {
+        if (uint32_t(archive) != bank.place.archive) continue;
+        uint64_t end = pos + n, lo = bank.place.start, hi = bank.place.start + bank.place.size;
+        if (end <= lo || pos >= hi) continue;
+        // the part inside the bank, in bank offsets
+        uint64_t from = std::max(pos, lo), to = std::min(end, hi);
+        const uint8_t* bytes = data ? data + (from - pos) : nullptr;
+        std::lock_guard<std::mutex> lock(g_lock);
+        const speech::Line* line = bank.matcher.OnRead(from - lo, to - from, bytes);
+        if (line && !CategoryOn(*line, game::Opt())) line = nullptr;
+        if (line) {
+            g_timeline.Add(line, Now());
+            if (g_logged.fetch_add(1) < 300)
+                LOGR("speech: %s line at 0x%llX (read 0x%llX+0x%llX) %ums [%s %.2f]: %s", bank.table.name().c_str(),
+                     (unsigned long long)line->offset, (unsigned long long)(from - lo), (unsigned long long)(to - from),
+                     line->duration_ms, line->speaker.empty() ? "?" : line->speaker.c_str(), double(line->confidence),
+                     line->segments.empty() ? "(no text)" : line->segments.front().text.c_str());
+        } else if (from - lo != 0 && g_missed.fetch_add(1) < 100) {
+            // the reads that start no line: their sizes and places tell how the game streams speech
+            LOGR("speech: %s read 0x%llX+0x%llX starts no line", bank.table.name().c_str(),
+                 (unsigned long long)(from - lo), (unsigned long long)(to - from));
+        }
     }
 }
 
