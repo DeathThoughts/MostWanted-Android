@@ -36,7 +36,7 @@ public final class SubtitlePackTest {
     public static void main(String[] args) throws Exception {
         File tmp = Files.createTempDirectory("subpack").toFile();
         File spool = new File(tmp, "spool"), root = new File(tmp, "subtitles");
-        String table = "#copspeech-ptbr v1 bank_size=8192\n#@256\tspeaker=central\n256\t900\t0|900|Unidade dois, câmbio\n2304\t500\n";
+        String table = "#copspeech-ptbr v1 bank_size=8192\n#@256\tspeaker=central\n256\t900\t0|900|Unidade dois, c\u00e2mbio\n2304\t500\n";
         List<String> log = new ArrayList<>(), skipped = new ArrayList<>();
 
         check(SubtitlePacks.wanted("Pack/copspeech_ptbr.TSV") && SubtitlePacks.wanted("pack/subtitlepack.json")
@@ -57,22 +57,22 @@ public final class SubtitlePackTest {
         check(!SubtitlePacks.isPack(other), "a tsv with no bank header is no pack");
 
         String shown = SubtitlePacks.install(root, files, "page", log::add, false, skipped);
-        check("Rádio PT-BR 1".equals(shown), "name and version: " + shown);
+        check("R\u00e1dio PT-BR 1".equals(shown), "name and version: " + shown);
         File dir = new File(root, "copspeech-ptbr");
         check(new File(dir, "copspeech_ptbr.tsv").isFile() && read(new File(dir, "copspeech_ptbr.tsv")).equals(table), "table copied whole");
         check(new File(dir, "speakers.tsv").isFile(), "speakers copied");
         check(!new File(dir, "bad.tsv").exists(), "bad table left out");
         check(log.stream().anyMatch(l -> l.startsWith("bad.tsv: ")), "bad table logged");
         List<SubtitlePacks.Kept> kept = SubtitlePacks.kept(root);
-        check(kept.size() == 1 && kept.get(0).name.equals("Rádio PT-BR") && kept.get(0).version.equals("1") && kept.get(0).tables == 1, "kept");
+        check(kept.size() == 1 && kept.get(0).name.equals("R\u00e1dio PT-BR") && kept.get(0).version.equals("1") && kept.get(0).tables == 1, "kept");
 
         // an update: same id, new version and table; the old one goes whole
-        String table2 = table.replace("câmbio", "na escuta");
+        String table2 = table.replace("c\u00e2mbio", "na escuta");
         Map<String, File> update = new LinkedHashMap<>();
         update.put("copspeech_ptbr.tsv", file(spool, "5", table2));
-        update.put("subtitlepack.json", file(spool, "6", "{\"id\":\"copspeech-ptbr\",\"name\":\"Rádio PT-BR\",\"version\":2}"));
+        update.put("subtitlepack.json", file(spool, "6", "{\"id\":\"copspeech-ptbr\",\"name\":\"R\u00e1dio PT-BR\",\"version\":2}"));
         check(SubtitlePacks.install(root, update, null, log::add, true, skipped) == null && skipped.size() == 1, "keepExisting skips");
-        check("Rádio PT-BR 2".equals(SubtitlePacks.install(root, update, null, log::add, false, skipped)), "update");
+        check("R\u00e1dio PT-BR 2".equals(SubtitlePacks.install(root, update, null, log::add, false, skipped)), "update");
         check(read(new File(dir, "copspeech_ptbr.tsv")).equals(table2), "updated table");
         check(!new File(dir, "speakers.tsv").exists(), "update replaces the whole folder");
         String[] left = root.list();
