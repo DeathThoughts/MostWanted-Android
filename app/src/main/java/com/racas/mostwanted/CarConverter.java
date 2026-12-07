@@ -2452,8 +2452,11 @@ final class CarConverter {
         // a collision of its own for each, the Gallardo's
         int s = collisions[1], o = collisions[2], cid = 0;
         byte[] item = null;
+        Set<Integer> collisionKeys = new HashSet<>();
         for (int[] c2 : chunks(g, o, o + s)) {
             int p = payload(g, c2[2], c2[1]);
+            if (p + 4 > c2[2] + c2[1]) continue;
+            collisionKeys.add(i32(g, p));
             if (i32(g, p) == attribKey("GALLARDO")) {
                 item = Arrays.copyOfRange(g, p, c2[2] + c2[1]);
                 cid = c2[0];
@@ -2463,6 +2466,7 @@ final class CarConverter {
         Buf added = new Buf();
         int end = o + s;
         for (Kept car : cars) {
+            if (!collisionKeys.add(attribKey(car.car))) continue;
             int fillN = Math.floorMod(16 - (end + added.n + 8) % 16, 16);
             byte[] body = cat(fill(fillN, 0x11), item);
             put32(body, fillN, attribKey(car.car));
@@ -2478,18 +2482,36 @@ final class CarConverter {
         for (int i = 0; i < carCount; i++)
             if (i32(g, tab[2] + i * 4) == bhash(TEMPLATE_PARTS)) template = i;
         if (template < 0) throw new Failure(Failure.Reason.UNSUPPORTED, "no " + TEMPLATE_PARTS + " in the parts' car table");
-        if (carCount + cars.size() > 255) throw new Failure(Failure.Reason.UNSUPPORTED, "too many cars for the parts' table");
+        int newPartCars = 0;
+        for (Kept car : cars) if (!car.car.equals(TEMPLATE_PARTS)) newPartCars++;
+        if (carCount + newPartCars > 255) throw new Failure(Failure.Reason.UNSUPPORTED, "too many cars for the parts' table");
         Buf run = new Buf();
         for (int i = 0; i < rows; i++)
             if ((g[parts[2] + i * 14 + 7] & 255) == template) run.add(g, parts[2] + i * 14, 14);
         byte[] one = run.bytes();
         hideExtraParts(g, sub, one, log);
         Buf newRows = new Buf(), newHashes = new Buf();
-        for (int i = 0; i < cars.size(); i++) {
+        int nextPartIndex = carCount;
+        for (Kept car : cars) {
+            // BMWM3 is already present as the original parts template.
+            // Reuse its existing table entry instead of duplicating its hash.
+            if (car.car.equals(TEMPLATE_PARTS)) {
+                int r = 0;
+                for (int i = 0; i < rows; i++) {
+                    int at = parts[2] + i * 14;
+                    if ((g[at + 7] & 255) == template) {
+                        System.arraycopy(one, r, g, at, 14);
+                        r += 14;
+                    }
+                }
+                log.accept("parts: reuse existing BMWM3 template");
+                continue;
+            }
             byte[] mine = one.clone();
-            for (int r = 0; r < mine.length; r += 14) mine[r + 7] = (byte) (carCount + i);
+            for (int r = 0; r < mine.length; r += 14) mine[r + 7] = (byte) nextPartIndex;
+            nextPartIndex++;
             newRows.add(mine);
-            newHashes.add(ints(bhash(cars.get(i).car)));
+            newHashes.add(ints(bhash(car.car)));
         }
         int grown = newRows.n + newHashes.n, pad = align(grown, 0x80) - grown;
         newRows.zeros(pad);
@@ -2498,8 +2520,8 @@ final class CarConverter {
         g = insert(g, tab[2] + tab[1], newHashes.bytes());
         put32(g, tab[2] - 4, tab[1] + newHashes.n);
         put32(g, partsChunk[2] - 4, partsChunk[1] + newRows.n + newHashes.n);
-        put32(g, head[2] + 0x28, carCount + cars.size());
-        put32(g, head[2] + 0x38, rows + cars.size() * (one.length / 14));
+        put32(g, head[2] + 0x28, carCount + newPartCars);
+        put32(g, head[2] + 0x38, rows + newPartCars * (one.length / 14));
 
         // the car types: an empty one for 84, the "no car" answer, then the add-ons
         int rowsAt = types[2] + 8;
@@ -2748,7 +2770,6 @@ final class CarConverter {
         if (!car.matches("[A-Z0-9_]+")) throw new Failure(Failure.Reason.UNSUPPORTED, "invalid car ID");
         if (car.length() > 15 || ("CARS\\" + car + "\\GEOMETRY.BIN").length() > 31)
             throw new Failure(Failure.Reason.NAME_TOO_LONG, car);
-        if (car.equals(TEMPLATE_PARTS)) throw new Failure(Failure.Reason.UNSUPPORTED, "a car named " + car);
         Package pack = new Package();
         pack.car = car;
         byte[] mg = mod.get(geoPath), mt = null;
