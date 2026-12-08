@@ -83,90 +83,89 @@ std::atomic<int> g_logged{0}, g_missed{0};
 
 // A diagnostic for the radio's timing: the game reads a clip seconds before it plays it, out of order, and sometimes
 // never plays it, so the read alone cannot time the text. A long clip streams through a ring the decoder walks (found
-// by the first probe); a short one is loaded whole into a sample pool and played from a table of 0x40 byte voices
-// holding its start. This finds those voices (words pointing at the start of a clip read last, by a scan of guest
-// memory each second) and logs each voice's 16 words whenever they change, to find which word is its play position.
+// by the first probe); a short one is loaded whole into a sample pool (0x82DE4000..), and the second probe's records
+// (lECS-tagged, with the pool clip's end and a ring address) suggest it is copied into that ring to play. This third
+// probe looks for each clip's bytes in the ring (where it lands and when), and logs the words found before to walk the
+// ring (the play pointers and the decoder's read ahead) as they move, to time each clip's start against a recording.
 struct Clip {
     uint32_t id, buf, n;
     double t;
+    uint8_t sig[16];
+    bool has_sig;
+    uint32_t found;  // its ring address once seen there
 };
 std::mutex g_clips_lock;
 std::deque<Clip> g_clips;
 std::atomic<uint32_t> g_clip_id{0};
 std::atomic<int> g_probe_lines{0};
 constexpr int kProbeLines = 9000;
+constexpr uint32_t kRingLo = 0x87140000, kRingHi = 0x87160000;
+constexpr uint32_t kSigAt = 0x40;  // past the clip's header
+constexpr uint32_t kWatched[] = {0x8717C7FC, 0x87145F94, 0x871487A4};
+
+bool ProbeLog() { return g_probe_lines.fetch_add(1) < kProbeLines; }
 
 void ProbeLoop() {
     const uint8_t* base = static_cast<const uint8_t*>(kernel::HostPtr(0));
-    struct Slot {
-        uint32_t words[16] = {};
-        double seen = 0;
-    };
-    std::unordered_map<uint32_t, Slot> slots;  // a voice's 0x40 byte entry by address
-    double next_scan = 0;
+    uint32_t last[3] = {};
+    double next_ptr = 0;
     while (g_probe_lines.load() < kProbeLines) {
         std::this_thread::sleep_for(std::chrono::milliseconds(40));
         const double now = Wall();
-        if (now >= next_scan) {
-            next_scan = now + 1.0;
-            std::vector<Clip> clips;
-            {
-                std::lock_guard<std::mutex> lock(g_clips_lock);
-                for (auto& c : g_clips)
-                    if (now - c.t < 30) clips.push_back(c);
+        bool ring = true;
+        for (uint32_t page = kRingLo; page < kRingHi; page += mem::kPage) ring &= mem::IsCommitted(page);
+        if (!ring) continue;
+        if (now >= next_ptr) {
+            next_ptr = now + 0.1;
+            uint32_t v[3];
+            bool changed = false;
+            for (int i = 0; i < 3; i++) {
+                v[i] = mem::IsCommitted(kWatched[i]) ? kernel::R32(kWatched[i]) : 0;
+                changed |= v[i] != last[i];
+                last[i] = v[i];
             }
-            if (!clips.empty()) {
-                uint32_t lo = UINT32_MAX, hi = 0;
-                for (auto& c : clips) {
-                    lo = std::min(lo, c.buf);
-                    hi = std::max(hi, c.buf + 0x40);
-                }
-                auto scan = [&](uint32_t from, uint64_t to) {
-                    for (uint64_t page = from; page < to; page += mem::kPage) {
-                        if (!mem::IsCommitted(uint32_t(page))) continue;
-                        const uint8_t* p = base + page;
-                        for (uint32_t i = 0; i < mem::kPage; i += 4) {
-                            uint32_t v;
-                            std::memcpy(&v, p + i, 4);
-                            if (v < lo || v >= hi) continue;
-                            uint32_t at = uint32_t(page) + i;
-                            for (auto& c : clips) {
-                                if (v < c.buf || v >= c.buf + 0x40) continue;
-                                bool inside = false;  // the sound data itself
-                                for (auto& d : clips) inside |= at >= d.buf && at < d.buf + d.n;
-                                if (inside) break;
-                                uint32_t entry = at & ~0x3Fu;
-                                auto it = slots.find(entry);
-                                if (it == slots.end() && slots.size() < 64) {
-                                    slots[entry].seen = now;
-                                    if (g_probe_lines.fetch_add(1) < kProbeLines)
-                                        LOGR("speech: voice %08X (word at +0x%X) holds #%u+0x%X", entry, at - entry, c.id,
-                                             v - c.buf);
-                                } else if (it != slots.end()) {
-                                    it->second.seen = now;
-                                }
-                                break;
-                            }
-                        }
-                    }
-                };
-                scan(mem::kContiguousBase, uint64_t(mem::kContiguousBase) + mem::kPhysicalSize);
-                scan(mem::kUserLow, mem::kUserHigh);
+            if (changed && (v[0] - kRingLo < kRingHi - kRingLo || v[1] - kRingLo < kRingHi - kRingLo) && ProbeLog())
+                LOGR("speech: ptr %08X %08X %08X", v[0], v[1], v[2]);
+        }
+        // each recent clip's signature looked up by its first word, the ring walked once a byte at a time
+        std::vector<Clip> clips;
+        {
+            std::lock_guard<std::mutex> lock(g_clips_lock);
+            for (auto& c : g_clips)
+                if (c.has_sig && now - c.t < 30) clips.push_back(c);
+        }
+        if (clips.empty()) continue;
+        std::unordered_map<uint32_t, std::vector<size_t>> by_word;
+        for (size_t i = 0; i < clips.size(); i++) {
+            uint32_t w;
+            std::memcpy(&w, clips[i].sig, 4);
+            by_word[w].push_back(i);
+        }
+        const uint8_t* lo = base + kRingLo;
+        const uint8_t* hi = base + kRingHi - sizeof(Clip::sig);
+        std::vector<std::pair<uint32_t, uint32_t>> found;  // id, ring address
+        for (const uint8_t* p = lo; p <= hi; p++) {
+            uint32_t w;
+            std::memcpy(&w, p, 4);
+            auto it = by_word.find(w);
+            if (it == by_word.end()) continue;
+            for (size_t i : it->second) {
+                Clip& c = clips[i];
+                if (std::memcmp(p, c.sig, sizeof(c.sig)) != 0) continue;
+                uint32_t at = uint32_t(p - base) - kSigAt;
+                if (at == c.buf || at == c.found) continue;
+                c.found = at;
+                found.push_back({c.id, at});
+                if (ProbeLog())
+                    LOGR("speech: #%u (@%08X+0x%X) in ring at %08X, %.0f ms after its read", c.id, c.buf, c.n, at,
+                         (now - c.t) * 1000);
             }
-            for (auto it = slots.begin(); it != slots.end();)
-                it = now - it->second.seen > 90 ? slots.erase(it) : std::next(it);
         }
-        for (auto& [entry, slot] : slots) {
-            if (!mem::IsCommitted(entry)) continue;
-            uint32_t w[16];
-            std::memcpy(w, base + entry, sizeof(w));
-            if (std::memcmp(w, slot.words, sizeof(w)) == 0) continue;
-            std::memcpy(slot.words, w, sizeof(w));
-            if (g_probe_lines.fetch_add(1) >= kProbeLines) break;
-            LOGR("speech: voice %08X: %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X",
-                 entry, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9], w[10], w[11], w[12], w[13], w[14],
-                 w[15]);
-        }
+        if (found.empty()) continue;
+        std::lock_guard<std::mutex> lock(g_clips_lock);
+        for (auto& c : g_clips)
+            for (auto& f : found)
+                if (c.id == f.first) c.found = f.second;
     }
     LOGR("speech: probe done");
 }
@@ -177,8 +176,10 @@ uint32_t NoteClip(const uint8_t* bytes, uint32_t n) {
     uint32_t id = g_clip_id.fetch_add(1) + 1;
     if (g_probe_lines.load() >= kProbeLines) return id;
     {
+        Clip c{id, buf, n, Wall(), {}, n >= kSigAt + 16, 0};
+        if (c.has_sig) std::memcpy(c.sig, bytes + kSigAt, sizeof(c.sig));
         std::lock_guard<std::mutex> lock(g_clips_lock);
-        g_clips.push_back({id, buf, n, Wall()});
+        g_clips.push_back(c);
         while (g_clips.size() > 24) g_clips.pop_front();
     }
     static std::once_flag once;
