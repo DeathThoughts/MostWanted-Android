@@ -803,3 +803,30 @@ X86_FUNC(sub_00215CC0) {
     if (game::g_nis > 0) game::g_nis--;
     LOGR("music: cutscene ended (flow %u, %d playing)", kernel::R32(0x4936B8), game::g_nis.load());
 }
+
+// MAX HEAT LEVEL and HEAT GAIN: a pursuit's heat state is set up (0x3DC80) from the career's attributes when the career
+// is on ([0x48FC50]+0x1A34): its heat cap (0x16D0A0, a float, key 0xE8C24416; 10 with no career, 5 in quick races) and
+// a rate beside it (0x16D0C0, key 0x1823B89E, 1 with no career), kept at the state's +0xC0 and +0xC4. Those two getters
+// are called only there: the cap is raised to the cheat's, the rate multiplied. Which of the game's quantities the
+// rate scales is read from the code, not yet seen in play
+namespace {
+std::atomic<int> g_heat_logged{0};
+}  // namespace
+
+X86_EXTERN_FUNC(__imp__sub_0016D0A0);
+X86_FUNC(sub_0016D0A0) {
+    __imp__sub_0016D0A0(ctx, base);
+    const double game_cap = X87_ST(0);
+    const uint32_t cap = game::Opt().cheat_heat_cap;
+    if (cap && game_cap < cap) X87_ST(0) = double(cap);
+    if (g_heat_logged.fetch_add(1) < 20) LOGR("heat: cap %.2f, given %.2f", game_cap, double(X87_ST(0)));
+}
+
+X86_EXTERN_FUNC(__imp__sub_0016D0C0);
+X86_FUNC(sub_0016D0C0) {
+    __imp__sub_0016D0C0(ctx, base);
+    const double game_rate = X87_ST(0);
+    const uint32_t times = game::Opt().cheat_heat_rate;
+    if (times > 1) X87_ST(0) = game_rate * times;
+    if (g_heat_logged.fetch_add(1) < 20) LOGR("heat: rate %.3f, given %.3f", game_rate, double(X87_ST(0)));
+}

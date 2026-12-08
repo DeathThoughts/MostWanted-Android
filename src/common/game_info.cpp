@@ -117,6 +117,8 @@ const app::GameInfo app::kGame = {
                 {"cheat_unlock_all", &game::Opt().cheat_unlock_all, nullptr},
                 {"cheat_drag_shift", &game::Opt().cheat_drag_shift, nullptr},
                 {"cheat_no_traffic", &game::Opt().cheat_no_traffic, nullptr},
+                {"cheat_heat_cap", nullptr, &game::Opt().cheat_heat_cap},
+                {"cheat_heat_rate", nullptr, &game::Opt().cheat_heat_rate},
                 {"force_subtitles", &game::Opt().force_subtitles, nullptr},
                 {"police_subtitles", &game::Opt().police_subtitles, nullptr},
                 {"call_subtitles", &game::Opt().call_subtitles, nullptr},

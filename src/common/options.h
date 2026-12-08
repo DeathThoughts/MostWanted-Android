@@ -57,6 +57,8 @@ struct Options {
     bool cheat_unlock_all = false;    // every car, part and race unlocked
     bool cheat_no_traffic = false;    // no traffic cars, src/game/game.cpp
     bool cheat_drag_shift = false;    // the gears shift by themselves in drag races, from the next race
+    uint32_t cheat_heat_cap = 0;      // the career's heat cap raised to this (0 the game's), src/game/game.cpp
+    uint32_t cheat_heat_rate = 1;     // the career's heat rate times this, the same
     bool force_subtitles = true;     // enable movie subtitles regardless of the disc language
     bool police_subtitles = true;    // cop radio subtitles from a transcript table, src/common/speech_subtitles.cpp
     // the other speech categories of a table (category=calls / gameplay); no bank of them is mapped yet, so they have

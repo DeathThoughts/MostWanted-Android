@@ -99,6 +99,11 @@ const char* const kAntiAliasingNames[] = {"OFF", "FXAA", "SSAA 2X"};
 // Options::reflections: how often the cars' reflection is drawn
 constexpr uint32_t kReflectionRates[] = {0, 1, 2, 3};
 const char* const kReflectionRateNames[] = {"FULL", "HALF", "QUARTER", "OFF"};
+// Options::cheat_heat_cap and cheat_heat_rate
+constexpr uint32_t kHeatCaps[] = {0, 5, 6, 7, 10};
+const char* const kHeatCapNames[] = {"GAME'S", "5", "6", "7", "10"};
+constexpr uint32_t kHeatRates[] = {1, 2, 3, 4};
+const char* const kHeatRateNames[] = {"1X", "2X", "3X", "4X"};
 // Options::texture_resolution: the texture packs' images at most this many texels across, 0 as installed
 constexpr uint32_t kTextureResolutions[] = {512, 1024, 2048, 0};
 const char* const kTextureResolutionNames[] = {"512", "1024", "2048", "MAX"};
@@ -261,7 +266,8 @@ enum RowId { kRenderResolution, kMaxFps, kVsync, kFpsCounter, kAniso, kAudioOutp
              kCheatNos, kCheatSpeedbreaker, kCheatCash, kCheatNoPolice, kCheatUnlockAll,
              kSkipMovies, kYellowTint, kNightMode, kMotionBlur, kShaderPreload, kCheatDragShift, kCheatNoTraffic,
              kTexturePacks, kTextureResolution, kForceSubtitles, kPoliceSubtitles, kCallSubtitles,
-             kSubStyle, kSubSize, kSubBackground, kSubPosition, kSubOutline, kSubNames, kSubColors };
+             kSubStyle, kSubSize, kSubBackground, kSubPosition, kSubOutline, kSubNames, kSubColors, kCheatHeatCap,
+             kCheatHeatRate };
 
 using rows::Kind;
 using rows::Row;
@@ -334,6 +340,8 @@ constexpr Row kCheatRows[] = {
     {Kind::Value, kCheatUnlockAll, "UNLOCK ALL"},
     {Kind::Value, kCheatNoTraffic, "NO TRAFFIC"},
     {Kind::Value, kCheatDragShift, "AUTO SHIFT IN DRAG"},
+    {Kind::Value, kCheatHeatCap, "MAX HEAT LEVEL"},
+    {Kind::Value, kCheatHeatRate, "HEAT GAIN"},
 };
 
 // the credits' names, an info row's id; as they are, untranslated
@@ -481,6 +489,12 @@ bool StepGraphicsRow(int id, int step, Settings& s, char (&text)[64]) {
         case kFpsPosition:
             std::snprintf(text, sizeof(text), "%s", kFpsPositionNames[StepTable(kFpsPositions, o.fps_position, step)]);
             return true;
+        case kCheatHeatCap:
+            std::snprintf(text, sizeof(text), "%s", kHeatCapNames[StepTable(kHeatCaps, o.cheat_heat_cap, step)]);
+            return true;
+        case kCheatHeatRate:
+            std::snprintf(text, sizeof(text), "%s", kHeatRateNames[StepTable(kHeatRates, o.cheat_heat_rate, step)]);
+            return true;
         default:
             return false;
     }
@@ -593,6 +607,8 @@ void RestoreDefaults(int page) {
         o.cheat_unlock_all = none.cheat_unlock_all;
         o.cheat_drag_shift = none.cheat_drag_shift;
         o.cheat_no_traffic = none.cheat_no_traffic;
+        o.cheat_heat_cap = none.cheat_heat_cap;
+        o.cheat_heat_rate = none.cheat_heat_rate;
         Changed();
         return;
     }
