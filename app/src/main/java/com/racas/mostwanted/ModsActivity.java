@@ -67,6 +67,7 @@ public class ModsActivity extends Activity {
     private List<CarConverter.Kept> shownCars = new ArrayList<>();
     private List<TexturePacks.Kept> shownPacks = new ArrayList<>();
     private List<SubtitlePacks.Kept> shownSubs = new ArrayList<>();
+    private List<CarConverter.ScriptMod> shownScripts = new ArrayList<>();
     private AlertDialog dialog;
     private volatile boolean cancelled;
     private ProgressBar progressBar;
@@ -390,6 +391,33 @@ public class ModsActivity extends Activity {
     private static String carKey(CarConverter.Kept car) { return "car:" + car.car; }
     private static String packKey(TexturePacks.Kept pack) { return "pack:" + pack.id; }
     private static String subKey(SubtitlePacks.Kept sub) { return "subs:" + sub.id; }
+    private static String scriptKey(CarConverter.ScriptMod m) { return "script:" + m.id; }
+
+    private View scriptRow(CarConverter.ScriptMod m) {
+        return modRow(m.title, getString(R.string.mods_script_mod), scriptKey(m),
+                () -> askRemove(getString(R.string.mods_remove_pack_text, m.title), () -> removeScript(m)));
+    }
+
+    // the game's database is made again without it
+    private void removeScript(CarConverter.ScriptMod m) {
+        dialog = progress(m.title, R.string.mods_converting, false);
+        new Thread(() -> {
+            String error = null;
+            try {
+                ModInstaller.uninstallScript(this, m.id, line -> Log.i(TAG, line));
+            } catch (Exception e) {
+                Log.w(TAG, "remove", e);
+                error = getString(R.string.mods_error, String.valueOf(e.getMessage()));
+            }
+            String why = error;
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                dialog.dismiss();
+                showInstalled();
+                if (why != null) tell(R.string.mods_failed, why);
+            });
+        }, "ModRemove").start();
+    }
 
     // a car a row, ruled off from the next, its remove button at the end (a check box while selecting)
     private View carRow(CarConverter.Kept car) {
@@ -517,15 +545,18 @@ public class ModsActivity extends Activity {
         List<CarConverter.Kept> kept = hasAccess() ? ModInstaller.kept() : new ArrayList<>();
         List<TexturePacks.Kept> packs = hasAccess() ? TexturePacks.kept() : new ArrayList<>();
         List<SubtitlePacks.Kept> subs = hasAccess() ? SubtitlePacks.kept(ModInstaller.subtitlesDir()) : new ArrayList<>();
+        List<CarConverter.ScriptMod> scripts = hasAccess() ? ModInstaller.keptScripts() : new ArrayList<>();
+        shownScripts = scripts;
         shownCars = kept;
         shownPacks = packs;
         shownSubs = subs;
-        int total = kept.size() + packs.size() + subs.size();
+        int total = kept.size() + packs.size() + subs.size() + scripts.size();
         // what was picked and is gone since (removed elsewhere) is not picked
         java.util.Set<String> there = new java.util.HashSet<>();
         for (CarConverter.Kept k : kept) there.add(carKey(k));
         for (TexturePacks.Kept p : packs) there.add(packKey(p));
         for (SubtitlePacks.Kept p : subs) there.add(subKey(p));
+        for (CarConverter.ScriptMod m : scripts) there.add(scriptKey(m));
         selected.retainAll(there);
         if (total == 0) selecting = false;
         count.setText(String.valueOf(total));
@@ -548,7 +579,7 @@ public class ModsActivity extends Activity {
                 selecting = true;
                 showInstalled();
             }));
-            headTools.addView(chip(R.string.mods_remove_all, true, v -> askRemoveMany(kept, packs, subs)));
+            headTools.addView(chip(R.string.mods_remove_all, true, v -> askRemoveMany(kept, packs, subs, scripts)));
         }
         carList.removeAllViews();
         if (selecting) carList.addView(removeSelectedButton(), spaced(dp(8)));
@@ -560,7 +591,11 @@ public class ModsActivity extends Activity {
             if (i > 0 || !packs.isEmpty()) carList.addView(rule());
             carList.addView(subRow(subs.get(i)));
         }
-        if ((!packs.isEmpty() || !subs.isEmpty()) && !kept.isEmpty()) carList.addView(rule());
+        for (int i = 0; i < scripts.size(); i++) {
+            if (i > 0 || !packs.isEmpty() || !subs.isEmpty()) carList.addView(rule());
+            carList.addView(scriptRow(scripts.get(i)));
+        }
+        if ((!packs.isEmpty() || !subs.isEmpty() || !scripts.isEmpty()) && !kept.isEmpty()) carList.addView(rule());
         if (total == 0) {
             TextView none = text(getString(R.string.mods_none), 14, MUTED, false);
             none.setPadding(0, dp(12), 0, dp(12));
@@ -974,18 +1009,22 @@ public class ModsActivity extends Activity {
                 for (TexturePacks.Kept p : shownPacks) if (selected.contains(packKey(p))) packs.add(p);
                 List<SubtitlePacks.Kept> subs = new ArrayList<>();
                 for (SubtitlePacks.Kept p : shownSubs) if (selected.contains(subKey(p))) subs.add(p);
-                askRemoveMany(cars, packs, subs);
+                List<CarConverter.ScriptMod> scripts = new ArrayList<>();
+                for (CarConverter.ScriptMod m : shownScripts) if (selected.contains(scriptKey(m))) scripts.add(m);
+                askRemoveMany(cars, packs, subs, scripts);
             });
         }
         return b;
     }
 
-    private void askRemoveMany(List<CarConverter.Kept> cars, List<TexturePacks.Kept> packs, List<SubtitlePacks.Kept> subs) {
-        int n = cars.size() + packs.size() + subs.size();
+    private void askRemoveMany(List<CarConverter.Kept> cars, List<TexturePacks.Kept> packs, List<SubtitlePacks.Kept> subs,
+                               List<CarConverter.ScriptMod> scripts) {
+        int n = cars.size() + packs.size() + subs.size() + scripts.size();
         if (n == 0) return;
-        Runnable go = () -> removeMany(cars, packs, subs);
+        Runnable go = () -> removeMany(cars, packs, subs, scripts);
         if (n == 1) {  // one: its own words, as its row's button says them
-            if (!subs.isEmpty()) askRemove(getString(R.string.mods_remove_subs_text, subs.get(0).name), go);
+            if (!scripts.isEmpty()) askRemove(getString(R.string.mods_remove_pack_text, scripts.get(0).title), go);
+            else if (!subs.isEmpty()) askRemove(getString(R.string.mods_remove_subs_text, subs.get(0).name), go);
             else if (cars.isEmpty()) askRemove(getString(R.string.mods_remove_pack_text, packs.get(0).name), go);
             else askRemove(getString(R.string.mods_remove_text, cars.get(0).title), go);
             return;
@@ -994,17 +1033,20 @@ public class ModsActivity extends Activity {
     }
 
     // the packs' folders gone, then the cars' and the game's files made again once from the rest
-    private void removeMany(List<CarConverter.Kept> cars, List<TexturePacks.Kept> packs, List<SubtitlePacks.Kept> subs) {
+    private void removeMany(List<CarConverter.Kept> cars, List<TexturePacks.Kept> packs, List<SubtitlePacks.Kept> subs,
+                            List<CarConverter.ScriptMod> scripts) {
         dialog = progress(getString(R.string.mods_remove), R.string.mods_converting, false);
         new Thread(() -> {
             String error = null;
             try {
                 for (TexturePacks.Kept p : packs) TexturePacks.uninstall(this, p.id);
                 for (SubtitlePacks.Kept p : subs) SubtitlePacks.uninstall(ModInstaller.subtitlesDir(), p.id);
-                if (!cars.isEmpty()) {
+                if (!cars.isEmpty() || !scripts.isEmpty()) {
                     List<String> names = new ArrayList<>();
                     for (CarConverter.Kept k : cars) names.add(k.car);
-                    ModInstaller.uninstall(this, names, line -> Log.i(TAG, line));
+                    List<String> ids = new ArrayList<>();
+                    for (CarConverter.ScriptMod m : scripts) ids.add(m.id);
+                    ModInstaller.uninstall(this, names, ids, line -> Log.i(TAG, line));
                 }
             } catch (Exception e) {
                 Log.w(TAG, "remove", e);

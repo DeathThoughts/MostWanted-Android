@@ -31,7 +31,7 @@ import java.util.function.Consumer;
 final class ModInstaller {
     private static final String ZDIR = "NFS/ZDIR.BIN", LIST = "cars.txt", TYPES = "car_types.txt", REMOVED = "cars_removed.txt";
     private static final String GARAGE = "garage", INFO = "info.txt", GEOMETRY = "geometry.bin", TEXTURES = "textures.bin";
-    private static final String SCRIPT = "script.nfsms", LOGO = "logo.dxt";
+    private static final String SCRIPT = "script.nfsms", LOGO = "logo.dxt", SCRIPTS = "scripts", INSTALL_LOG = "install.log";
 
     private ModInstaller() {}
 
@@ -99,6 +99,63 @@ final class ModInstaller {
         return out;
     }
 
+    // the mods that are a script alone, in the order they came
+    static List<CarConverter.ScriptMod> keptScripts() {
+        List<CarConverter.ScriptMod> out = new ArrayList<>();
+        File[] dirs = new File(modsDir(), SCRIPTS).listFiles(File::isDirectory);
+        if (dirs == null) return out;
+        Arrays.sort(dirs, (a, b) -> {
+            int c = Long.compare(new File(a, INFO).lastModified(), new File(b, INFO).lastModified());
+            return c != 0 ? c : a.getName().compareTo(b.getName());
+        });
+        for (File d : dirs) {
+            try {
+                CarConverter.ScriptMod m = new CarConverter.ScriptMod();
+                m.id = d.getName();
+                m.title = new String(Files.readAllBytes(new File(d, INFO).toPath()), StandardCharsets.UTF_8).trim();
+                m.script = Files.readAllBytes(new File(d, SCRIPT).toPath());
+                out.add(m);
+            } catch (IOException | RuntimeException e) {
+                // half written
+            }
+        }
+        return out;
+    }
+
+    // the install script of an archive with no car in it: not the uninstall one
+    private static File scriptOf(Map<String, File> files) {
+        File found = null;
+        for (Map.Entry<String, File> e : files.entrySet()) {
+            String name = e.getKey().substring(e.getKey().lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
+            if (!name.endsWith(".nfsms") || name.contains("uninstall")) continue;
+            if (found != null) return null;  // more than one: which is meant is not known
+            found = e.getValue();
+        }
+        return found;
+    }
+
+    private static String scriptTitle(Map<String, File> files, File script, String pageTitle) throws IOException {
+        for (String l : new String(Files.readAllBytes(script.toPath()), StandardCharsets.ISO_8859_1).split("\n")) {
+            String t = l.trim();
+            if (t.startsWith("ui_text ") && t.length() > 8) return t.substring(8).trim();
+        }
+        if (pageTitle != null && !pageTitle.isEmpty()) return pageTitle;
+        String n = script.getName();
+        for (Map.Entry<String, File> e : files.entrySet()) if (e.getValue().equals(script)) n = e.getKey();
+        n = n.substring(n.lastIndexOf('/') + 1);
+        return n.substring(0, n.length() - ".nfsms".length());
+    }
+
+    static void uninstallScript(Context context, String id, Consumer<String> log) throws Exception {
+        File dir = new File(new File(modsDir(), SCRIPTS), id);
+        File[] files = dir.listFiles();
+        if (files != null) for (File f : files) f.delete();
+        dir.delete();
+        File game = findGame(context);
+        if (game == null) throw new IOException("no game");
+        rebuild(context, game, log);
+    }
+
     // what an archive came to: the cars that went in, and the ones that would not, each with why
     static final class Installed {
         final List<String> done = new ArrayList<>();
@@ -116,10 +173,26 @@ final class ModInstaller {
         File game = findGame(context);
         if (game == null) throw new IOException("no game");
         File spool = new File(new File(context.getCacheDir(), "mods"), "spool");
+        // what the last install did, for the player to send: the script's lines that did not go in
+        java.io.PrintWriter file = null;
         try {
-            return install(context, game, archive, spool, pageTitle, log, keepExisting);
+            file = new java.io.PrintWriter(new java.io.OutputStreamWriter(new FileOutputStream(new File(modsDir(), INSTALL_LOG)), StandardCharsets.UTF_8), true);
+        } catch (IOException e) {
+            // no file: the log still goes on
+        }
+        java.io.PrintWriter out = file;
+        Consumer<String> both = out == null ? log : line -> {
+            out.println(line);
+            log.accept(line);
+        };
+        try {
+            return install(context, game, archive, spool, pageTitle, both, keepExisting);
+        } catch (Exception e) {
+            if (out != null) out.println("failed: " + e);
+            throw e;
         } finally {
             ModArchive.clear(spool);
+            if (out != null) out.close();
         }
     }
 
@@ -138,6 +211,28 @@ final class ModInstaller {
             result.done.addAll(TexturePacks.install(context, files, log, keepExisting, result.skipped));
             if (paths.isEmpty()) {
                 if (result.done.isEmpty() && result.failed.isEmpty() && result.skipped.isEmpty()) throw new CarConverter.Failure(CarConverter.Failure.Reason.NO_CAR, "a texture pack whose images are not in it");
+                return result;
+            }
+        }
+        // a script alone (police, pursuits): kept, and the game's database made again with it
+        if (paths.isEmpty()) {
+            File script = scriptOf(files);
+            if (script != null) {
+                String title = scriptTitle(files, script, pageTitle);
+                String id = title.replaceAll("[^A-Za-z0-9._-]+", "_");
+                if (id.isEmpty()) id = "script";
+                File dir = new File(new File(modsDir(), SCRIPTS), id);
+                if (keepExisting && new File(dir, INFO).isFile()) {
+                    result.skipped.add(title);
+                    return result;
+                }
+                if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("cannot write to " + dir);
+                new File(dir, INFO).delete();
+                write(new File(dir, SCRIPT), Files.readAllBytes(script.toPath()));
+                write(new File(dir, INFO), (title + "\n").getBytes(StandardCharsets.UTF_8));
+                log.accept("script mod: " + title);
+                rebuild(context, game, log);
+                result.done.add(title);
                 return result;
             }
         }
@@ -242,6 +337,16 @@ final class ModInstaller {
 
     // several at once: the game's files are made again once, from what is left
     static void uninstall(Context context, List<String> cars, Consumer<String> log) throws Exception {
+        uninstall(context, cars, new ArrayList<>(), log);
+    }
+
+    static void uninstall(Context context, List<String> cars, List<String> scripts, Consumer<String> log) throws Exception {
+        for (String id : scripts) {
+            File dir = new File(new File(modsDir(), SCRIPTS), id);
+            File[] files = dir.listFiles();
+            if (files != null) for (File f : files) f.delete();
+            dir.delete();
+        }
         for (String car : cars) {
             File dir = new File(new File(modsDir(), GARAGE), car);
             File[] files = dir.listFiles();
@@ -260,11 +365,12 @@ final class ModInstaller {
         if (!work.isDirectory() && !work.mkdirs()) throw new IOException("cannot write to " + dir);
         try {
             List<CarConverter.Kept> kept = kept();
+            List<CarConverter.ScriptMod> scripts = keptScripts();
             CarConverter.Built built = null;
-            if (!kept.isEmpty()) {
+            if (!kept.isEmpty() || !scripts.isEmpty()) {
                 try (CarConverter.Disc disc = new CarConverter.Disc(game)) {
                     for (CarConverter.Kept k : kept) CarConverter.fitGeometry(disc, k.geometry, log);
-                    built = CarConverter.build(disc, kept, work, log);
+                    built = CarConverter.build(disc, kept, scripts, work, log);
                 }
                 for (Map.Entry<String, byte[]> e : built.files.entrySet())
                     if (e.getValue() != null) write(new File(work, e.getKey().replace('/', '_')), e.getValue());

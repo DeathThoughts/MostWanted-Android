@@ -105,6 +105,7 @@
     <string name="mods_reading_files">Membaca arsip… %1$s file</string>
     <string name="mods_remove_pack_text">Hapus %1$s? Tekstur asli game akan kembali.</string>
     <string name="mods_subtitle_pack">Subtitle · %1$d tabel</string>
+    <string name="mods_script_mod">Mod skrip · database game</string>
     <string name="mods_remove_subs_text">Hapus %1$s? Subtitelnya hilang saat game dibuka lagi.</string>
     <string name="mods_remove_text">Hapus %1$s? Save game tetap ada, tetapi mobil ini keluar dari daftar mobilnya.</string>
     <string name="mods_bulk_title">Instal banyak mod</string>

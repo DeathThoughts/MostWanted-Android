@@ -110,6 +110,7 @@
     <string name="mods_reading_files">Reading the archive… %1$s files</string>
     <string name="mods_remove_pack_text">Remove %1$s? The game\'s own textures come back.</string>
     <string name="mods_subtitle_pack">Subtitles · %1$d tables</string>
+    <string name="mods_script_mod">Script mod · game database</string>
     <string name="mods_remove_subs_text">Remove %1$s? Its subtitles go the next time the game starts.</string>
     <string name="mods_remove_text">Remove %1$s? The game\'s saves stay; it leaves their car lists.</string>
     <string name="mods_bulk_title">Bulk install</string>

@@ -1975,7 +1975,7 @@ final class CarConverter {
     }
 
     private static final class Place {
-        int bin = -1, inline = -1;
+        int bin = -1, inline = -1, base = -1, al = 4;
         int[] def;
     }
 
@@ -2107,6 +2107,13 @@ final class CarConverter {
         }
 
         void cloneNode(String cls, String src, String dst, String parent) {
+            cloneUnder(cls, src, dst, parent == null ? null : attribKey(parent));
+        }
+
+        // the nodes a script made here, by class and key: theirs to make again
+        final Set<Long> made = new HashSet<>();
+
+        void cloneUnder(String cls, String src, String dst, Integer parentKey) {
             int c = attribKey(cls);
             int at = colls.get(pair(c, attribKey(src)));
             byte[] h = read(at, 32);
@@ -2115,7 +2122,7 @@ final class CarConverter {
             int size = 32 + nt * 4 + ne * 12;
             byte[] rec = read(at, size);
             put32(rec, 0, attribKey(dst));
-            if (parent != null) put32(rec, 8, attribKey(parent));
+            if (parentKey != null) put32(rec, 8, parentKey);
             newVlt.zeros(align(newVlt.n, 8) - newVlt.n);
             int newAt = dataEnd + newVlt.n;
             int[] lf = allFix(at + 0x1C);
@@ -2134,8 +2141,111 @@ final class CarConverter {
                 addFixVlt(new int[] {newAt + entsAt + e * 12 + 4, pf[1], pf[2], nv});
             }
             newVlt.add(rec);
-            newRows.add(new int[] {attribKey(String.format("%08x/%s", c, dst)), COLL_ROW, 0, size, newAt});
+            int rowKey = attribKey(String.format("%08x/%s", c, dst));
+            newRows.removeIf(r -> r[0] == rowKey);  // made again: the first is left unlisted
+            newRows.add(new int[] {rowKey, COLL_ROW, 0, size, newAt});
             colls.put(pair(c, attribKey(dst)), newAt);
+            made.add(pair(c, attribKey(dst)));
+        }
+
+        // a node with no values of its own takes its parent's: here a copy of them, which reads the same
+        String addNode(String cls, String parent, String node) {
+            if (!has(cls, parent)) return "parent " + parent + " missing";
+            if (has(cls, node)) return null;
+            cloneNode(cls, parent, node, parent);
+            return null;
+        }
+
+        // the source's values into a node: one this script made is made again from the source, under its own parent
+        String copyFields(String cls, String src, String dst) {
+            if (!has(cls, src)) return "source " + src + " missing";
+            if (!has(cls, dst)) return "node " + dst + " missing";
+            int c = attribKey(cls);
+            if (!made.contains(pair(c, attribKey(dst)))) return "into a node of the game's";
+            int parentKey = i32(read(colls.get(pair(c, attribKey(dst))), 12), 8);
+            cloneUnder(cls, src, dst, parentKey);
+            return null;
+        }
+
+        // a field the node has already, or one of its layout's, is there to set; a new entry is not made
+        String addField(String cls, String node, String field) {
+            if (!has(cls, node)) return "node " + node + " missing";
+            Place p = fieldPlace(cls, node, field, 0);
+            if (p.def == null) return "no such field";
+            if (p.bin < 0 && p.inline < 0) return "new entry (the parent's value stays)";
+            return null;
+        }
+
+        // an array's count; past its room the array goes to the bin's end with more, its pointer moved there
+        String resizeField(String cls, String node, String field, int n) {
+            if (!has(cls, node)) return "node " + node + " missing";
+            int c = attribKey(cls), fk = attribKey(field);
+            int[] d = classes.get(c).fields.get(fk);
+            if (d == null) return "no such field";
+            if ((d[4] & 1) == 0) return "not an array";
+            Integer alObj = aligns.get(pair(c, fk));
+            int al = alObj == null ? 4 : alObj;
+            int at = colls.get(pair(c, attribKey(node)));
+            int base;
+            int[] fix = null;
+            if ((d[4] & 2) != 0) {
+                int[] f = allFix(at + 0x1C);
+                if (f == null) return "no layout";
+                base = f[3] + d[1];
+            } else {
+                byte[] h = read(at + 20, 8);
+                int ne = i32(h, 0), nt = i32(h, 4) & 0xFFFF, ents = at + 32 + nt * 4;
+                base = -1;
+                for (int e = 0; e < ne; e++) {
+                    byte[] ent = read(ents + e * 12, 12);
+                    if (i32(ent, 0) != fk || (u16(ent, 10) & 0x20) != 0) continue;
+                    fix = allFix(ents + e * 12 + 4);
+                    if (fix != null) base = fix[3];
+                }
+                if (base < 0) return "not in this node";
+            }
+            int cap = u16(bin.a, base + 2), el = u16(bin.a, base + 4);
+            if (n <= cap) {
+                put16(bin.a, base, n);
+                return null;
+            }
+            if (fix == null) return "past the layout's room " + cap;
+            int head = align(8, al), oldSize = head + cap * el;
+            int nb = copy(base, oldSize);
+            bin.zeros(head + n * el - oldSize);
+            put16(bin.a, nb, n);
+            put16(bin.a, nb + 2, n);
+            fix[3] = nb;
+            return null;
+        }
+
+        // a record's member by name: a car's (MEMBERS) or a pursuit level's cop (CopType, Count, Chance), whose two
+        // small numbers are bytes or shorts by the room the record has and what the game's own records hold
+        private final Map<Long, int[]> copLayout = new HashMap<>();
+
+        int[] copMembers(int base, int head, Consumer<String> log, String where) {
+            int count = u16(bin.a, base), el = u16(bin.a, base + 4);
+            long k = base;
+            int[] got = copLayout.get(k);
+            if (got != null) return got;
+            int first = base + head;
+            boolean b5 = false, b6 = false;
+            StringBuilder raw = new StringBuilder();
+            for (int i = 0; i < count; i++) {
+                int e = first + i * el;
+                if (e + el > bin.n) break;
+                for (int j = 0; j < el; j++) raw.append(String.format("%02x", bin.a[e + j] & 255));
+                raw.append(' ');
+                if (el >= 6 && bin.a[e + 5] != 0) b5 = true;
+                if (el >= 8 && (bin.a[e + 6] != 0 || bin.a[e + 7] != 0)) b6 = true;
+            }
+            if (el >= 12) got = new int[] {4, 4, 8, 4};       // Count, its size, Chance, its size
+            else if (b6 && !b5) got = new int[] {4, 2, 6, 2};
+            else got = new int[] {4, 1, 5, 1};
+            if (log != null) log.accept(String.format(Locale.ROOT, "  %s: %d cops of %d bytes [%s] count at %d/%d chance at %d/%d",
+                    where, count, el, raw.toString().trim(), got[0], got[1], got[2], got[3]));
+            copLayout.put(k, got);
+            return got;
         }
 
         private int valueSize(int off, int[] d, int al) {
@@ -2167,7 +2277,9 @@ final class CarConverter {
                     return out;
                 }
                 // an array in the layout has its count, room and element size there too
-                out.bin = arrayItem(f[3] + d[1], index, al);
+                out.base = f[3] + d[1];
+                out.al = al;
+                out.bin = arrayItem(out.base, index, al);
                 return out;
             }
             for (int e = 0; e < ne; e++) {
@@ -2179,7 +2291,13 @@ final class CarConverter {
                 }
                 int[] f = allFix(ents + e * 12 + 4);
                 if (f == null) return out;
-                out.bin = (d[4] & 1) != 0 ? arrayItem(f[3], index, al) : f[3];
+                if ((d[4] & 1) != 0) {
+                    out.base = f[3];
+                    out.al = al;
+                    out.bin = arrayItem(f[3], index, al);
+                } else {
+                    out.bin = f[3];
+                }
                 return out;
             }
             return out;
@@ -2194,12 +2312,27 @@ final class CarConverter {
 
         // null, or why not
         String setValue(String cls, String node, String field, int index, String member, String text) {
+            return setValue(cls, node, field, index, member, text, null);
+        }
+
+        String setValue(String cls, String node, String field, int index, String member, String text, Consumer<String> log) {
             Place p = fieldPlace(cls, node, field, index);
             if (p.def == null) return "no such field";
             if (p.bin < 0 && p.inline < 0) return "not in this node";
             int at = 0;
             byte[] raw;
-            if (member != null) {
+            if (member != null && COP_MEMBERS.contains(member)) {
+                if (p.base < 0) return member + " outside an array";
+                if (member.equals("CopType")) {
+                    raw = ints(attribKey(text));
+                } else {
+                    int[] m = copMembers(p.base, align(8, p.al), log, node + "." + field);
+                    boolean count = member.equals("Count");
+                    at = count ? m[0] : m[2];
+                    int size = count ? m[1] : m[3];
+                    raw = packScalar(text, "Int", size);
+                }
+            } else if (member != null) {
                 Integer m = MEMBERS.get(member);
                 if (m == null) return "unknown member " + member;
                 at = m;
@@ -2324,6 +2457,7 @@ final class CarConverter {
     }
 
     private static final Map<String, Integer> MEMBERS = new HashMap<>();
+    private static final Set<String> COP_MEMBERS = new HashSet<>(Arrays.asList("CopType", "Count", "Chance"));
     static {
         String[] names = {"Front", "Rear", "X", "Y", "Z", "W", "DegPerG", "DegPerSec", "MaxG", "Class", "Collection"};
         int[] at = {0, 4, 0, 4, 8, 12, 0, 4, 8, 0, 4};
@@ -2364,45 +2498,79 @@ final class CarConverter {
     private static final Pattern FIELD = Pattern.compile("(\\w+)(?:\\[(\\d+)\\])?");
 
     // VltEd's script, the parts of it the Xbox's database holds: nodes and their values. FE_ATTRIB holds the frontend
-    // class's nodes, whose definition is in ATTRIBUTES. Smoke with its place moved is not worth new nodes
-    private static void applyScript(Vault main, Vault fe, byte[] script, Consumer<String> log) {
+    // class's nodes, whose definition is in ATTRIBUTES. Smoke with its place moved is not worth new nodes. A new entry in
+    // a node of the game's is not made (add_field): the node keeps its parent's value
+    static void applyScript(Vault main, Vault fe, byte[] script, Consumer<String> log) {
         Map<String, Integer> skipped = new TreeMap<>();
         int done = 0;
+        boolean pursuit = false;
         for (String line : latin(script, 0, script.length).split("\n")) {
             String t = line.trim();
-            if (t.isEmpty()) continue;
+            if (t.isEmpty() || t.startsWith("#") || t.startsWith("//") || t.startsWith(";")) continue;
             String[] w = t.split("\\s+");
             String op = w[0], cls = w.length > 1 ? w[1] : "";
             if (cls.equals("emitterdata") || cls.equals("emittergroup")) continue;
+            if (op.equals("ui_text") || op.equals("version")) continue;
             Vault v = cls.equals("frontend") ? fe : main;
+            if (!op.isEmpty() && !cls.isEmpty() && !v.classes.containsKey(attribKey(cls))) {
+                skipped.merge(op + " " + cls + ": no such class", 1, Integer::sum);
+                continue;
+            }
+            if (cls.equals("pursuitlevels") && !pursuit) {
+                pursuit = true;
+                StringBuilder heats = new StringBuilder();
+                for (int i = 1; i <= 10; i++) {
+                    String n = String.format(Locale.ROOT, "heat_%02d", i);
+                    if (v.has(cls, n)) heats.append(' ').append(n);
+                }
+                log.accept("vault: pursuit levels in the game:" + heats);
+            }
+            String why = "unsupported";
             if (op.equals("copy_node") && w.length >= 5) {
                 if (!v.has(cls, w[2])) {
-                    skipped.merge("copy " + cls + " " + w[2] + ": source missing", 1, Integer::sum);
-                    continue;
+                    why = "source " + w[2] + " missing";
+                } else if (v.has(cls, w[4])) {
+                    why = null;  // another add-on's script made it: names are the mods' to clash
+                } else {
+                    v.cloneNode(cls, w[2], w[4], w[3]);
+                    why = null;
                 }
-                if (v.has(cls, w[4])) continue;  // another add-on's script made it: names are the mods' to clash
-                v.cloneNode(cls, w[2], w[4], w[3]);
-                done++;
+            } else if (op.equals("add_node") && w.length >= 4) {
+                why = v.addNode(cls, w[2], w[3]);
+            } else if (op.equals("copy_fields") && w.length >= 4) {
+                why = v.copyFields(cls, w[2], w[3]);
+            } else if (op.equals("add_field") && w.length >= 4) {
+                Matcher m = FIELD.matcher(w[3]);
+                why = m.matches() ? v.addField(cls, w[2], m.group(1)) : "field " + w[3];
+            } else if (op.equals("resize_field") && w.length >= 5) {
+                try {
+                    why = v.resizeField(cls, w[2], w[3], Integer.parseInt(w[4]));
+                } catch (NumberFormatException e) {
+                    why = "size " + w[4];
+                }
             } else if (op.equals("update_field") && w.length >= 5) {
                 String node = w[2];
                 Matcher m = FIELD.matcher(w[3]);
-                if (!m.matches()) continue;
-                String name = m.group(1);
-                int index = m.group(2) == null ? 0 : Integer.parseInt(m.group(2));
-                String member = w.length > 5 ? w[4] : null, text = w[w.length - 1];
-                if (!v.has(cls, node)) {
-                    skipped.merge("update of " + cls + " " + node, 1, Integer::sum);
-                    continue;
+                if (!m.matches()) {
+                    why = "field " + w[3];
+                } else if (!v.has(cls, node)) {
+                    why = "node " + node + " missing";
+                } else {
+                    String name = m.group(1);
+                    int index = m.group(2) == null ? 0 : Integer.parseInt(m.group(2));
+                    String member = w.length > 5 ? w[4] : null, text = w[w.length - 1];
+                    if (name.equals("MODEL")) {
+                        v.setModel(node, text);
+                        why = null;
+                    } else {
+                        why = v.setValue(cls, node, name, index, member, text, log);
+                    }
                 }
-                if (name.equals("MODEL")) {
-                    v.setModel(node, text);
-                    continue;
-                }
-                String why = v.setValue(cls, node, name, index, member, text);
-                if (why != null) skipped.merge(cls + "." + name + ": " + why, 1, Integer::sum);
-                else done++;
-            } else if ((op.equals("add_field") || op.equals("resize_field")) && w.length > 3) {
-                skipped.merge(op + " " + cls + "." + w[3], 1, Integer::sum);
+            }
+            if (why == null) {
+                done++;
+            } else {
+                skipped.merge(op + " " + cls + " " + (w.length > 2 ? w[2] : "") + (w.length > 3 && !op.endsWith("node") ? " " + w[3] : "") + ": " + why, 1, Integer::sum);
             }
         }
         log.accept("vault: " + done + " script lines applied");
@@ -2875,6 +3043,16 @@ final class CarConverter {
 
     // all the kept cars as the game's files. The archive goes straight to dir, as NFS_ZZDATAn.BIN: it may be large
     static Built build(Disc disc, List<Kept> kept, File dir, Consumer<String> log) throws Failure, IOException {
+        return build(disc, kept, new ArrayList<>(), dir, log);
+    }
+
+    // a mod that is a script alone (police, pursuits): applied after the cars, in the order they came
+    static final class ScriptMod {
+        String id, title;
+        byte[] script;
+    }
+
+    static Built build(Disc disc, List<Kept> kept, List<ScriptMod> scripts, File dir, Consumer<String> log) throws Failure, IOException {
         Built built = new Built();
         byte[] g = jdlzDecode(disc.load("GLOBAL\\GLOBALB.LZC"));
         List<String> stock = carNames(g);
@@ -2893,10 +3071,13 @@ final class CarConverter {
             files.put("CARS\\" + k.car + "\\TEXTURES.BIN", k.textures);
         }
         if (addons.size() > MAX_ADDONS) throw new Failure(Failure.Reason.UNSUPPORTED, "more than " + MAX_ADDONS + " add-on cars");
-        if (!addons.isEmpty()) {
-            g = patchGlobal(g, addons, log);
-            byte[] lzc = jdlzEncode(g);
-            if (!Arrays.equals(jdlzDecode(lzc), g)) throw new IllegalStateException("JDLZ encoder failed its round trip");
+        if (!addons.isEmpty() || !scripts.isEmpty()) {
+            byte[] lzc = null;
+            if (!addons.isEmpty()) {
+                g = patchGlobal(g, addons, log);
+                lzc = jdlzEncode(g);
+                if (!Arrays.equals(jdlzDecode(lzc), g)) throw new IllegalStateException("JDLZ encoder failed its round trip");
+            }
 
             Vault v = new Vault(disc.load("GLOBAL\\ATTRIBUTES.BIN"));
             Vault fe = new Vault(disc.load("GLOBAL\\FE_ATTRIB.BIN"));
@@ -2933,21 +3114,29 @@ final class CarConverter {
                 list.append(String.format("%08x %08x %08x %s %s\n", attribKey(node), attribKey(node),
                         bhash("CARNAME_" + make + "_" + k.car), logoInfo, k.title));
             }
+            for (ScriptMod m : scripts) {
+                log.accept("script " + m.title);
+                applyScript(v, fe, m.script, log);
+            }
             byte[] attributes = v.write();
             Map<Integer, byte[]> memoryFiles = new HashMap<>();
             memoryFiles.put(bhash("GLOBAL\\ATTRIBUTES.BIN"), attributes);
-            memoryFiles.put(bhash("GLOBAL\\GLOBALB.LZC"), lzc);
+            if (lzc != null) memoryFiles.put(bhash("GLOBAL\\GLOBALB.LZC"), lzc);
             byte[] memory = rebuildMemoryFile(disc.load("GLOBAL\\GLOBALMEMORYFILE.BIN"), memoryFiles);
             Map<String, Object> first = new LinkedHashMap<>();
-            first.put("GLOBAL\\GLOBALB.LZC", lzc);
-            first.put("GLOBAL\\GLOBALB.BUN", g);
+            if (lzc != null) {
+                first.put("GLOBAL\\GLOBALB.LZC", lzc);
+                first.put("GLOBAL\\GLOBALB.BUN", g);
+            }
             first.put("GLOBAL\\ATTRIBUTES.BIN", attributes);
             first.put("GLOBAL\\GLOBALMEMORYFILE.BIN", memory);
             first.put("GLOBAL\\FE_ATTRIB.BIN", fe.write());
             first.putAll(files);
             files = first;
-            built.files.put("cars.txt", latin(list.toString()));
-            built.files.put("car_types.txt", latin((FIRST_ADDON_TYPE + addons.size()) + "\n"));
+            if (!addons.isEmpty()) {
+                built.files.put("cars.txt", latin(list.toString()));
+                built.files.put("car_types.txt", latin((FIRST_ADDON_TYPE + addons.size()) + "\n"));
+            }
         }
         buildZdir(disc, files, alias, dir, built);
         return built;
