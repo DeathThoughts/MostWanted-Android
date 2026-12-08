@@ -2219,34 +2219,6 @@ final class CarConverter {
             return null;
         }
 
-        // a record's member by name: a car's (MEMBERS) or a pursuit level's cop (CopType, Count, Chance), whose two
-        // small numbers are bytes or shorts by the room the record has and what the game's own records hold
-        private final Map<Long, int[]> copLayout = new HashMap<>();
-
-        int[] copMembers(int base, int head, Consumer<String> log, String where) {
-            int count = u16(bin.a, base), el = u16(bin.a, base + 4);
-            long k = base;
-            int[] got = copLayout.get(k);
-            if (got != null) return got;
-            int first = base + head;
-            boolean b5 = false, b6 = false;
-            StringBuilder raw = new StringBuilder();
-            for (int i = 0; i < count; i++) {
-                int e = first + i * el;
-                if (e + el > bin.n) break;
-                for (int j = 0; j < el; j++) raw.append(String.format("%02x", bin.a[e + j] & 255));
-                raw.append(' ');
-                if (el >= 6 && bin.a[e + 5] != 0) b5 = true;
-                if (el >= 8 && (bin.a[e + 6] != 0 || bin.a[e + 7] != 0)) b6 = true;
-            }
-            if (el >= 12) got = new int[] {4, 4, 8, 4};       // Count, its size, Chance, its size
-            else if (b6 && !b5) got = new int[] {4, 2, 6, 2};
-            else got = new int[] {4, 1, 5, 1};
-            if (log != null) log.accept(String.format(Locale.ROOT, "  %s: %d cops of %d bytes [%s] count at %d/%d chance at %d/%d",
-                    where, count, el, raw.toString().trim(), got[0], got[1], got[2], got[3]));
-            copLayout.put(k, got);
-            return got;
-        }
 
         private int valueSize(int off, int[] d, int al) {
             if ((d[4] & 1) != 0) {
@@ -2322,16 +2294,21 @@ final class CarConverter {
             int at = 0;
             byte[] raw;
             if (member != null && COP_MEMBERS.contains(member)) {
-                if (p.base < 0) return member + " outside an array";
+                // a pursuit level's cop, 24 bytes (the Xbox's, as its records read): the cop's StringKey (64 bit hash, the
+                // collection's key, its name), then Count and Chance as ints. Other records' members are not known here
+                if (p.base < 0 || !cls.equals("pursuitlevels")) return "unknown member " + member;
+                int el = u16(bin.a, p.base + 4);
+                if (el != COP_RECORD) return "cop record of " + el + " bytes";
                 if (member.equals("CopType")) {
-                    raw = ints(attribKey(text));
-                } else {
-                    int[] m = copMembers(p.base, align(8, p.al), log, node + "." + field);
-                    boolean count = member.equals("Count");
-                    at = count ? m[0] : m[2];
-                    int size = count ? m[1] : m[3];
-                    raw = packScalar(text, "Int", size);
+                    long k = stringKey64(text);
+                    put32(bin.a, p.bin, (int) k);
+                    put32(bin.a, p.bin + 4, (int) (k >>> 32));
+                    put32(bin.a, p.bin + 8, attribKey(text));
+                    setText(p.bin + 12, text);
+                    return null;
                 }
+                at = member.equals("Count") ? 16 : 20;
+                raw = packScalar(text, "Int", 4);
             } else if (member != null) {
                 Integer m = MEMBERS.get(member);
                 if (m == null) return "unknown member " + member;
@@ -2458,6 +2435,7 @@ final class CarConverter {
 
     private static final Map<String, Integer> MEMBERS = new HashMap<>();
     private static final Set<String> COP_MEMBERS = new HashSet<>(Arrays.asList("CopType", "Count", "Chance"));
+    private static final int COP_RECORD = 24;
     static {
         String[] names = {"Front", "Rear", "X", "Y", "Z", "W", "DegPerG", "DegPerSec", "MaxG", "Class", "Collection"};
         int[] at = {0, 4, 0, 4, 8, 12, 0, 4, 8, 0, 4};
