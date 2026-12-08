@@ -57,7 +57,30 @@ final class ModArchive {
         if (got >= 4 && m[0] == 'P' && m[1] == 'K') return zip(file, spool);
         if (got >= 6 && m[0] == '7' && m[1] == 'z' && (m[2] & 255) == 0xBC && (m[3] & 255) == 0xAF) return sevenZ(file, spool);
         if (got >= 7 && m[0] == 'R' && m[1] == 'a' && m[2] == 'r' && m[3] == '!') return libarchive(file, spool);
+        if (isScript(file)) {
+            // a VltEd script picked by itself (a .rar this reader refuses can be opened elsewhere and its script given)
+            File out = new File(spool, "script.nfsms");
+            java.nio.file.Files.copy(file.toPath(), out.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            Map<String, File> one = new java.util.LinkedHashMap<>();
+            one.put("script.nfsms", out);
+            return one;
+        }
         throw new Unsupported(got > 0 && m[0] == '<' ? "HTML" : "?");
+    }
+
+    private static final java.util.regex.Pattern SCRIPT_OP = java.util.regex.Pattern.compile(
+            "(?m)^\\s*(copy_node|update_field|add_node|copy_fields|add_field|resize_field|delete_node)\\s+\\w+");
+
+    // text, small, with VltEd's operations at the start of its lines
+    private static boolean isScript(File file) {
+        if (file.length() > (4 << 20)) return false;
+        try {
+            byte[] b = java.nio.file.Files.readAllBytes(file.toPath());
+            for (byte x : b) if (x == 0) return false;
+            return SCRIPT_OP.matcher(new String(b, java.nio.charset.StandardCharsets.ISO_8859_1)).find();
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     // whether the archive is a texture pack, by its entries' names alone (no data read): the Mods Loader asks its size
