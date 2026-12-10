@@ -59,6 +59,7 @@ struct Options {
     bool cheat_drag_shift = false;    // the gears shift by themselves in drag races, from the next race
     uint32_t cheat_heat_cap = 0;      // the career's heat cap raised to this (0 the game's), src/game/game.cpp
     uint32_t cheat_heat_rate = 1;     // the career's heat rate times this, the same
+    bool cheat_all_cars = false;      // a new career's car list takes the cars not PlayerUsable too, src/game/game.cpp
     bool cheat_no_rev_limiter = false;  // the engines rev to their MAX_RPM, not their RED_LINE, src/game/game.cpp
     bool force_subtitles = true;     // enable movie subtitles regardless of the disc language
     bool police_subtitles = true;    // cop radio subtitles from a transcript table, src/common/speech_subtitles.cpp

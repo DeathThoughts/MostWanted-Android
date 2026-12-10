@@ -183,6 +183,9 @@ constexpr uint32_t kInfiniteNos = 0x49A61C, kInfiniteSpeedbreaker = 0x4B9694;
 constexpr uint32_t kFeDatabase = 0x48EDD4, kProfileCash = 0xB4, kCheatCash = 9999999;
 constexpr uint32_t kCopManager = 0x494E40, kNoNewCops = 0x60;
 constexpr uint32_t kUnlockAllThings = 0x493D00;
+// read only by the new career's car list (0x140890, from the profile's defaults at 0x156D8E and 0x157284): a pvehicle
+// whose PlayerUsable is false is listed while it is set, as ExOpts' ShowAllCarsInFE on the PC (0x926127 there)
+constexpr uint32_t kListAllCars = 0x493D03;
 
 // a game byte a cheat holds at 1 while on, given back as it was when it goes off or its object is made again
 struct HeldByte {
@@ -370,10 +373,11 @@ void ApplyCheats() {
         uint32_t profile = db && mem::IsCommitted(db + 0x10) ? kernel::R32(db + 0x10) : 0;
         if (profile && mem::IsCommitted(profile + kProfileCash)) kernel::W32(profile + kProfileCash, kCheatCash);
     }
-    static HeldByte no_cops, unlock_all;
+    static HeldByte no_cops, unlock_all, all_cars;
     uint32_t mgr = kernel::R32(kCopManager);
     no_cops.Apply(o.cheat_no_police, mgr && mem::IsCommitted(mgr + kNoNewCops) ? mgr + kNoNewCops : 0);
     unlock_all.Apply(o.cheat_unlock_all, kUnlockAllThings);
+    all_cars.Apply(o.cheat_all_cars, kListAllCars);
     NoRevLimiter(o.cheat_no_rev_limiter);
 }
 
