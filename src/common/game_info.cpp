@@ -119,6 +119,7 @@ const app::GameInfo app::kGame = {
                 {"cheat_no_traffic", &game::Opt().cheat_no_traffic, nullptr},
                 {"cheat_heat_cap", nullptr, &game::Opt().cheat_heat_cap},
                 {"cheat_heat_rate", nullptr, &game::Opt().cheat_heat_rate},
+                {"cheat_no_rev_limiter", &game::Opt().cheat_no_rev_limiter, nullptr},
                 {"force_subtitles", &game::Opt().force_subtitles, nullptr},
                 {"police_subtitles", &game::Opt().police_subtitles, nullptr},
                 {"call_subtitles", &game::Opt().call_subtitles, nullptr},

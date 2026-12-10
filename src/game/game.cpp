@@ -340,6 +340,27 @@ void MusicFrame(X86Context& ctx) {
     }
 }
 
+// NO REV LIMITER, as ExOpts' NoRevLimiter on the PC: the engine's simulation (0x1FE240) caps the revs at RED_LINE
+// when its UseRevLimiter (vtable slot 13) says so, else at MAX_RPM. EngineRacer's (vtable 0x3E2D08) is the shared
+// return-true 0x1BA630 and EngineDragster's (0x3E3598) is 0x201780; the slots get the shared return-false 0x1BA680
+// while the cheat is on. A slot holding neither is left alone.
+constexpr uint32_t kReturnFalse = 0x1BA680;
+constexpr struct { uint32_t slot, game; } kRevLimiters[] = {{0x3E2D08 + 13 * 4, 0x1BA630}, {0x3E3598 + 13 * 4, 0x201780}};
+
+void NoRevLimiter(bool on) {
+    static bool logged;
+    for (const auto& r : kRevLimiters) {
+        const uint32_t now = kernel::R32(r.slot), want = on ? kReturnFalse : r.game;
+        if (now == want) continue;
+        if (now != r.game && now != kReturnFalse) {
+            if (!logged) LOGR("rev limiter: slot %08X holds %08X, left alone", r.slot, now), logged = true;
+            continue;
+        }
+        kernel::W32(r.slot, want);
+        LOGR("rev limiter: %s (slot %08X)", on ? "off" : "on", r.slot);
+    }
+}
+
 void ApplyCheats() {
     const Options& o = Opt();
     kernel::G<uint8_t>(kInfiniteNos) = o.cheat_nos ? 1 : 0;
@@ -353,6 +374,7 @@ void ApplyCheats() {
     uint32_t mgr = kernel::R32(kCopManager);
     no_cops.Apply(o.cheat_no_police, mgr && mem::IsCommitted(mgr + kNoNewCops) ? mgr + kNoNewCops : 0);
     unlock_all.Apply(o.cheat_unlock_all, kUnlockAllThings);
+    NoRevLimiter(o.cheat_no_rev_limiter);
 }
 
 // The movies' screens skip on A or START: FEAnyMovie (0x116230, the FE's and the story's), InGameAnyMovie (0x131A30)

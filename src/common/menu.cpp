@@ -267,7 +267,7 @@ enum RowId { kRenderResolution, kMaxFps, kVsync, kFpsCounter, kAniso, kAudioOutp
              kSkipMovies, kYellowTint, kNightMode, kMotionBlur, kShaderPreload, kCheatDragShift, kCheatNoTraffic,
              kTexturePacks, kTextureResolution, kForceSubtitles, kPoliceSubtitles, kCallSubtitles,
              kSubStyle, kSubSize, kSubBackground, kSubPosition, kSubOutline, kSubNames, kSubColors, kCheatHeatCap,
-             kCheatHeatRate };
+             kCheatHeatRate, kCheatNoRevLimiter };
 
 using rows::Kind;
 using rows::Row;
@@ -342,6 +342,7 @@ constexpr Row kCheatRows[] = {
     {Kind::Value, kCheatDragShift, "AUTO SHIFT IN DRAG"},
     {Kind::Value, kCheatHeatCap, "MAX HEAT LEVEL"},
     {Kind::Value, kCheatHeatRate, "HEAT GAIN"},
+    {Kind::Value, kCheatNoRevLimiter, "NO REV LIMITER"},
 };
 
 // the credits' names, an info row's id; as they are, untranslated
@@ -418,6 +419,7 @@ bool* ToggleFlag(Settings& s, int id) {
         case kCheatUnlockAll: return &o.cheat_unlock_all;
         case kCheatDragShift: return &o.cheat_drag_shift;
         case kCheatNoTraffic: return &o.cheat_no_traffic;
+        case kCheatNoRevLimiter: return &o.cheat_no_rev_limiter;
         case kSkipMovies: return &o.skip_movies;
         case kForceSubtitles: return &o.force_subtitles;
         case kPoliceSubtitles: return &o.police_subtitles;
@@ -609,6 +611,7 @@ void RestoreDefaults(int page) {
         o.cheat_no_traffic = none.cheat_no_traffic;
         o.cheat_heat_cap = none.cheat_heat_cap;
         o.cheat_heat_rate = none.cheat_heat_rate;
+        o.cheat_no_rev_limiter = none.cheat_no_rev_limiter;
         Changed();
         return;
     }
