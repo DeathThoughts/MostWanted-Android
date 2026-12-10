@@ -502,7 +502,7 @@ bool StepGraphicsRow(int id, int step, Settings& s, char (&text)[64]) {
             return true;
         case kCheatHeatForce:
             std::snprintf(text, sizeof(text), "%s", kHeatForceNames[StepTable(kHeatForces, o.cheat_heat_force, step)]);
-            break;
+            return true;
         case kCheatHeatRate:
             std::snprintf(text, sizeof(text), "%s", kHeatRateNames[StepTable(kHeatRates, o.cheat_heat_rate, step)]);
             return true;
