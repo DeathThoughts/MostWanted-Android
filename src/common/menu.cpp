@@ -270,7 +270,7 @@ enum RowId { kRenderResolution, kMaxFps, kVsync, kFpsCounter, kAniso, kAudioOutp
              kSkipMovies, kYellowTint, kNightMode, kMotionBlur, kShaderPreload, kCheatDragShift, kCheatNoTraffic,
              kTexturePacks, kTextureResolution, kForceSubtitles, kPoliceSubtitles, kCallSubtitles,
              kSubStyle, kSubSize, kSubBackground, kSubPosition, kSubOutline, kSubNames, kSubColors, kCheatHeatCap,
-             kCheatHeatRate, kCheatNoRevLimiter, kCheatAllCars, kCheatHeatForce };
+             kCheatHeatRate, kCheatNoRevLimiter, kCheatAllCars, kCheatHeatForce, kCheatNoFlats };
 
 using rows::Kind;
 using rows::Row;
@@ -347,6 +347,7 @@ constexpr Row kCheatRows[] = {
     {Kind::Value, kCheatHeatRate, "HEAT GAIN"},
     {Kind::Value, kCheatHeatForce, "FORCE HEAT LEVEL"},
     {Kind::Value, kCheatNoRevLimiter, "NO REV LIMITER"},
+    {Kind::Value, kCheatNoFlats, "SPIKE STRIPS DON'T POP TIRES"},
     {Kind::Value, kCheatAllCars, "ALL CARS IN CAR LOT (NEW SAVE)"},
 };
 
@@ -426,6 +427,7 @@ bool* ToggleFlag(Settings& s, int id) {
         case kCheatNoTraffic: return &o.cheat_no_traffic;
         case kCheatNoRevLimiter: return &o.cheat_no_rev_limiter;
         case kCheatAllCars: return &o.cheat_all_cars;
+        case kCheatNoFlats: return &o.cheat_no_flats;
         case kSkipMovies: return &o.skip_movies;
         case kForceSubtitles: return &o.force_subtitles;
         case kPoliceSubtitles: return &o.police_subtitles;
@@ -623,6 +625,7 @@ void RestoreDefaults(int page) {
         o.cheat_heat_force = none.cheat_heat_force;
         o.cheat_no_rev_limiter = none.cheat_no_rev_limiter;
         o.cheat_all_cars = none.cheat_all_cars;
+        o.cheat_no_flats = none.cheat_no_flats;
         Changed();
         return;
     }

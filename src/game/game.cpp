@@ -871,6 +871,17 @@ X86_FUNC(sub_0016D0C0) {
 // IPerpetrator::SetHeat (0x16110, thiscall, the heat a float at [esp+4]; the heat kept at this+0x1C, AIPerpVehicle's
 // +0x86C, its GetHeat 0x336C0). HEAT GAIN: a small rise (as the pursuit's gain each frame, not a set level) times the
 // option. Logged at first, with the caller, to see who raises it
+// a tire's puncture (0x1EDEE0, thiscall, the tire 0 to 3 at [esp+4]): a tire whole (its state at this+0x1C+tire, 0) is
+// set punctured (1), its timer to blowing out (0.5 s, or 180) and ETirePunctured posted (0x19E720); 0x1EDF80 then blows
+// it (2, ETireBlown). The spike strips' only way to a tire as seen; SPIKE STRIPS DON'T POP TIRES returns at once, every car's
+X86_EXTERN_FUNC(__imp__sub_001EDEE0);
+X86_FUNC(sub_001EDEE0) {
+    if (!game::Opt().cheat_no_flats) return __imp__sub_001EDEE0(ctx, base);
+    static std::atomic<uint32_t> logged{0};
+    if (logged.fetch_add(1) < 5) LOGR("tires: a puncture of tire %u skipped", kernel::R32(ctx.esp + 4));
+    ctx.esp += 8;  // ret 0x04
+}
+
 X86_EXTERN_FUNC(__imp__sub_00016110);
 X86_FUNC(sub_00016110) {
     static std::atomic<uint32_t> logged{0};

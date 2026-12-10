@@ -60,6 +60,7 @@ struct Options {
     uint32_t cheat_heat_cap = 0;      // the career's heat cap raised to this (0 the game's), src/game/game.cpp
     uint32_t cheat_heat_force = 0;    // every pursuit starts at this heat level (0 the game's), src/game/game.cpp
     uint32_t cheat_heat_rate = 1;     // the career's heat rate times this, the same
+    bool cheat_no_flats = false;      // a spike strip punctures no tire, src/game/game.cpp
     bool cheat_all_cars = false;      // a new career's car list takes the cars not PlayerUsable too, src/game/game.cpp
     bool cheat_no_rev_limiter = false;  // the engines rev to their MAX_RPM, not their RED_LINE, src/game/game.cpp
     bool force_subtitles = true;     // enable movie subtitles regardless of the disc language
