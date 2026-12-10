@@ -882,6 +882,33 @@ X86_FUNC(sub_001EDEE0) {
     ctx.esp += 8;  // ret 0x04
 }
 
+// a gear change's time (0x1F4410, thiscall on EngineRacer, the gear at [esp+4]: the transmission's SHIFT_SPEED, its
+// layout +0x7C, times the gear's, read only by ITransmission::Shift 0x1F4C20, a quarter of it down). Shift keeps it at
+// the transmission +0x24 (EngineRacer +0x74) as the time left, IsGearChanging while above 0. INSTANT GEAR SHIFTS: 0
+X86_EXTERN_FUNC(__imp__sub_001F4410);
+X86_FUNC(sub_001F4410) {
+    __imp__sub_001F4410(ctx, base);
+    if (!game::Opt().cheat_instant_shift) return;
+    static std::atomic<uint32_t> logged{0};
+    if (logged.fetch_add(1) < 5) LOGR("shift: %.3f s, given 0", double(X87_ST(0)));
+    X87_ST(0) = 0.0;
+}
+
+// the nitrous' torque factor (0x1CBE30, cdecl (the nos attributes, the upgrades): TORQUE_BOOST, its layout +0x04, times
+// 1 + the level / 4, plus 1). The engine's (0x1E6AF2, back at 0x1E6AF7) while the nitrous burns; 0x143F8 left alone.
+// NITRO BOOST: the part above 1 times the option, as the cheat devices' stronger nitrous
+X86_EXTERN_FUNC(__imp__sub_001CBE30);
+X86_FUNC(sub_001CBE30) {
+    const uint32_t caller = kernel::R32(ctx.esp);
+    __imp__sub_001CBE30(ctx, base);
+    const uint32_t times = game::Opt().cheat_nos_boost;
+    if (times <= 1 || caller != 0x1E6AF7) return;
+    const double game_boost = X87_ST(0);
+    if (game_boost > 1.0) X87_ST(0) = 1.0 + (game_boost - 1.0) * times;
+    static std::atomic<uint32_t> logged{0};
+    if (logged.fetch_add(1) < 5) LOGR("nitrous: boost %.3f, given %.3f", game_boost, double(X87_ST(0)));
+}
+
 X86_EXTERN_FUNC(__imp__sub_00016110);
 X86_FUNC(sub_00016110) {
     static std::atomic<uint32_t> logged{0};

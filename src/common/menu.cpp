@@ -104,6 +104,9 @@ constexpr uint32_t kHeatCaps[] = {0, 5, 6, 7, 10};
 const char* const kHeatCapNames[] = {"GAME'S", "5", "6", "7", "10"};
 constexpr uint32_t kHeatRates[] = {1, 2, 4, 8, 16, 32, 64};
 const char* const kHeatRateNames[] = {"1X", "2X", "4X", "8X", "16X", "32X", "64X"};
+// Options::cheat_nos_boost
+constexpr uint32_t kNosBoosts[] = {1, 2, 5, 10};
+const char* const kNosBoostNames[] = {"1X", "2X", "5X", "10X"};
 // Options::cheat_heat_force
 constexpr uint32_t kHeatForces[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
 const char* const kHeatForceNames[] = {"OFF", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"};
@@ -270,7 +273,8 @@ enum RowId { kRenderResolution, kMaxFps, kVsync, kFpsCounter, kAniso, kAudioOutp
              kSkipMovies, kYellowTint, kNightMode, kMotionBlur, kShaderPreload, kCheatDragShift, kCheatNoTraffic,
              kTexturePacks, kTextureResolution, kForceSubtitles, kPoliceSubtitles, kCallSubtitles,
              kSubStyle, kSubSize, kSubBackground, kSubPosition, kSubOutline, kSubNames, kSubColors, kCheatHeatCap,
-             kCheatHeatRate, kCheatNoRevLimiter, kCheatAllCars, kCheatHeatForce, kCheatNoFlats };
+             kCheatHeatRate, kCheatNoRevLimiter, kCheatAllCars, kCheatHeatForce, kCheatNoFlats,
+             kCheatInstantShift, kCheatNosBoost };
 
 using rows::Kind;
 using rows::Row;
@@ -348,6 +352,8 @@ constexpr Row kCheatRows[] = {
     {Kind::Value, kCheatHeatForce, "FORCE HEAT LEVEL"},
     {Kind::Value, kCheatNoRevLimiter, "NO REV LIMITER"},
     {Kind::Value, kCheatNoFlats, "SPIKE STRIPS DON'T POP TIRES"},
+    {Kind::Value, kCheatInstantShift, "INSTANT GEAR SHIFTS"},
+    {Kind::Value, kCheatNosBoost, "NITRO BOOST"},
     {Kind::Value, kCheatAllCars, "ALL CARS IN CAR LOT (NEW SAVE)"},
 };
 
@@ -428,6 +434,7 @@ bool* ToggleFlag(Settings& s, int id) {
         case kCheatNoRevLimiter: return &o.cheat_no_rev_limiter;
         case kCheatAllCars: return &o.cheat_all_cars;
         case kCheatNoFlats: return &o.cheat_no_flats;
+        case kCheatInstantShift: return &o.cheat_instant_shift;
         case kSkipMovies: return &o.skip_movies;
         case kForceSubtitles: return &o.force_subtitles;
         case kPoliceSubtitles: return &o.police_subtitles;
@@ -507,6 +514,9 @@ bool StepGraphicsRow(int id, int step, Settings& s, char (&text)[64]) {
             return true;
         case kCheatHeatRate:
             std::snprintf(text, sizeof(text), "%s", kHeatRateNames[StepTable(kHeatRates, o.cheat_heat_rate, step)]);
+            return true;
+        case kCheatNosBoost:
+            std::snprintf(text, sizeof(text), "%s", kNosBoostNames[StepTable(kNosBoosts, o.cheat_nos_boost, step)]);
             return true;
         default:
             return false;
@@ -626,6 +636,8 @@ void RestoreDefaults(int page) {
         o.cheat_no_rev_limiter = none.cheat_no_rev_limiter;
         o.cheat_all_cars = none.cheat_all_cars;
         o.cheat_no_flats = none.cheat_no_flats;
+        o.cheat_instant_shift = none.cheat_instant_shift;
+        o.cheat_nos_boost = none.cheat_nos_boost;
         Changed();
         return;
     }
