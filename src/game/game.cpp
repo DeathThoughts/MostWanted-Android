@@ -888,7 +888,7 @@ X86_FUNC(sub_00016110) {
         std::memcpy(&bits, &given, 4);
         kernel::W32(ctx.esp + 4, bits);
     }
-    if (want != now && logged.fetch_add(1) < 80)
+    if (want != now && logged.fetch_add(1) < 30)
         LOGR("heat: set %.4f -> %.4f, given %.4f (caller %08X)", double(now), double(want), double(given), caller);
     __imp__sub_00016110(ctx, base);
 }

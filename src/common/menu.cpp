@@ -102,8 +102,8 @@ const char* const kReflectionRateNames[] = {"FULL", "HALF", "QUARTER", "OFF"};
 // Options::cheat_heat_cap and cheat_heat_rate
 constexpr uint32_t kHeatCaps[] = {0, 5, 6, 7, 10};
 const char* const kHeatCapNames[] = {"GAME'S", "5", "6", "7", "10"};
-constexpr uint32_t kHeatRates[] = {1, 2, 3, 4};
-const char* const kHeatRateNames[] = {"1X", "2X", "3X", "4X"};
+constexpr uint32_t kHeatRates[] = {1, 2, 4, 8, 16, 32, 64};
+const char* const kHeatRateNames[] = {"1X", "2X", "4X", "8X", "16X", "32X", "64X"};
 // Options::cheat_heat_force
 constexpr uint32_t kHeatForces[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
 const char* const kHeatForceNames[] = {"OFF", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"};
