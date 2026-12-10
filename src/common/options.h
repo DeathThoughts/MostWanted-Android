@@ -61,6 +61,7 @@ struct Options {
     uint32_t cheat_heat_force = 0;    // every pursuit starts at this heat level (0 the game's), src/game/game.cpp
     uint32_t cheat_heat_rate = 1;     // the career's heat rate times this, the same
     bool cheat_no_flats = false;
+    bool cheat_never_busted = false;   // the bust meter kept at 0, src/game/game.cpp
     bool cheat_instant_shift = false;  // a gear change takes no time, src/game/game.cpp
     uint32_t cheat_nos_boost = 1;      // the nitrous' torque boost (its part above 1) times this, src/game/game.cpp      // a spike strip punctures no tire, src/game/game.cpp
     bool cheat_all_cars = false;      // a new career's car list takes the cars not PlayerUsable too, src/game/game.cpp

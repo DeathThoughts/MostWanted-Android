@@ -2346,7 +2346,10 @@ final class CarConverter {
 
         // where a field's value lives in this node; no place when only its parent has it
         Place fieldPlace(String cls, String node, String field, int index) {
-            int c = attribKey(cls), fk = attribKey(field);
+            return fieldPlace(attribKey(cls), node, attribKey(field), index);
+        }
+
+        Place fieldPlace(int c, String node, int fk, int index) {
             int[] d = classes.get(c).fields.get(fk);
             Place out = new Place();
             out.def = d;
@@ -2509,6 +2512,39 @@ final class CarConverter {
                 } catch (RuntimeException e) {
                     log.accept("  " + n + " cops: " + e);
                 }
+            }
+        }
+
+        // pursuitlevels' fields by key (the names not in the vault): type, place, size, count and flags, and for a
+        // one-value field of 4 bytes its value at heats 1, 3, 5 and 10, as an integer and a float. To find by its values a
+        // field a name is not known for yet (the backup's timer)
+        void logPursuitFields(Consumer<String> log) {
+            int c = attribKey("pursuitlevels");
+            VltClass vc = classes.get(c);
+            if (vc == null) return;
+            List<Integer> keys = new ArrayList<>(vc.fields.keySet());
+            Collections.sort(keys, (x, y) -> Integer.compareUnsigned(vc.fields.get(x)[1], vc.fields.get(y)[1]));
+            String[] heats = {"heat_01", "heat_03", "heat_05", "heat_10"};
+            for (int fk : keys) {
+                int[] d = vc.fields.get(fk);
+                StringBuilder sb = new StringBuilder(String.format(Locale.ROOT, "  pursuitlevels field %08x type %08x at %d size %d count %d flags %d:",
+                        fk, d[0], d[1], d[2], d[3], d[4]));
+                if (d[2] == 4 && (d[4] & 1) == 0) {
+                    for (String n : heats) {
+                        try {
+                            if (!has("pursuitlevels", n)) continue;
+                            Place p = fieldPlace(c, n, fk, 0);
+                            int v;
+                            if (p.bin >= 0) v = i32(bin.a, p.bin);
+                            else if (p.inline >= 0) v = i32(read(p.inline, 4), 0);
+                            else { sb.append(' ').append(n).append("=-"); continue; }
+                            sb.append(String.format(Locale.ROOT, " %s=%d/%.3f", n, v, Float.intBitsToFloat(v)));
+                        } catch (RuntimeException e) {
+                            sb.append(' ').append(n).append("=?");
+                        }
+                    }
+                }
+                log.accept(sb.toString());
             }
         }
 
@@ -3213,6 +3249,7 @@ final class CarConverter {
             fe.classes = v.classes;
             fe.typeNames = v.typeNames;
             v.logCops(log);
+            v.logPursuitFields(log);
             StringBuilder list = new StringBuilder();
             for (Kept k : addons) {
                 String node = k.car.toLowerCase(Locale.ROOT);

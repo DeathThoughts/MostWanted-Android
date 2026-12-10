@@ -882,6 +882,24 @@ X86_FUNC(sub_001EDEE0) {
     ctx.esp += 8;  // ret 0x04
 }
 
+// the pursued car's task handler (0x3EAF0, thiscall, ret 8): on its bust task it adds the bust meter's rate (+0xF8,
+// set from the frame's time at 0x3F3B7 and on, below 0 while getting away) to the meter (+0xF4, at least 0), and on
+// another (0x3F49D) a meter above 5 seconds busts the car (+0x100 set, MPerpBusted 0x14CF0 posted). NEVER BUSTED keeps
+// the meter at 0 before and after, the HUD's bar empty too
+X86_EXTERN_FUNC(__imp__sub_0003EAF0);
+X86_FUNC(sub_0003EAF0) {
+    if (!game::Opt().cheat_never_busted) return __imp__sub_0003EAF0(ctx, base);
+    const uint32_t self = ctx.ecx;
+    kernel::W32(self + 0xF4, 0);
+    __imp__sub_0003EAF0(ctx, base);
+    const uint32_t before = kernel::R32(self + 0xF4);  // the frame's rise, 0 back
+    kernel::W32(self + 0xF4, 0);
+    static std::atomic<uint32_t> logged{0};
+    float meter = 0;
+    std::memcpy(&meter, &before, 4);
+    if (meter > 0 && logged.fetch_add(1) < 5) LOGR("busted: the meter rose %.3f, kept at 0", double(meter));
+}
+
 // a gear change's time (0x1F4410, thiscall on EngineRacer, the gear at [esp+4]: the transmission's SHIFT_SPEED, its
 // layout +0x7C, times the gear's, read only by ITransmission::Shift 0x1F4C20, a quarter of it down). Shift keeps it at
 // the transmission +0x24 (EngineRacer +0x74) as the time left, IsGearChanging while above 0. INSTANT GEAR SHIFTS: 0
