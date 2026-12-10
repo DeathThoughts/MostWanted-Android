@@ -843,9 +843,20 @@ X86_EXTERN_FUNC(__imp__sub_0016D0A0);
 X86_FUNC(sub_0016D0A0) {
     __imp__sub_0016D0A0(ctx, base);
     const double game_cap = X87_ST(0);
-    const uint32_t cap = game::Opt().cheat_heat_cap;
+    const uint32_t cap = std::max(game::Opt().cheat_heat_cap, game::Opt().cheat_heat_force);
     if (cap && game_cap < cap) X87_ST(0) = double(cap);
     if (g_heat_logged.fetch_add(1) < 20) LOGR("heat: cap %.2f, given %.2f", game_cap, double(X87_ST(0)));
+}
+
+// the career's lowest heat (0x16D080, read at 0x3DFB0 and 0x3E028 into the pursuit state's +0xBC, with the cap in +0xC0),
+// as ExOpts' HeatLevelOverride sets its MinimumHeatLevel: FORCE HEAT LEVEL makes it the level wanted, the cap above
+X86_EXTERN_FUNC(__imp__sub_0016D080);
+X86_FUNC(sub_0016D080) {
+    __imp__sub_0016D080(ctx, base);
+    const double game_min = X87_ST(0);
+    const uint32_t force = game::Opt().cheat_heat_force;
+    if (force && game_min < force) X87_ST(0) = double(force);
+    if (g_heat_logged.fetch_add(1) < 20) LOGR("heat: min %.2f, given %.2f", game_min, double(X87_ST(0)));
 }
 
 X86_EXTERN_FUNC(__imp__sub_0016D0C0);
