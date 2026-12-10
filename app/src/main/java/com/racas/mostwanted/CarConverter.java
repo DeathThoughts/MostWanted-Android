@@ -2480,6 +2480,38 @@ final class CarConverter {
             }
         }
 
+        // the game's pursuit levels, to the log: each heat's cops, name, count and chance (24 byte records, see COP_RECORD)
+        void logCops(Consumer<String> log) {
+            if (!classes.containsKey(attribKey("pursuitlevels"))) return;
+            for (int i = 1; i <= 10; i++) {
+                String n = String.format(Locale.ROOT, "heat_%02d", i);
+                try {
+                    if (!has("pursuitlevels", n)) continue;
+                    Place p = fieldPlace("pursuitlevels", n, "cops", 0);
+                    if (p.base < 0 || p.bin < 0 || u16(bin.a, p.base + 4) != COP_RECORD) {
+                        log.accept("  " + n + " cops: " + (p.bin < 0 && p.base >= 0 ? "inherited" : "unknown layout"));
+                        continue;
+                    }
+                    int count = u16(bin.a, p.base), cap = u16(bin.a, p.base + 2);
+                    StringBuilder sb = new StringBuilder("  " + n + " cops (" + count + " of " + cap + "):");
+                    for (int k = 0; k < count; k++) {
+                        int at = p.base + align(8, p.al) + k * COP_RECORD;
+                        int[] f = binFix.get(at + 12);
+                        String name = "?";
+                        if (f != null) {
+                            int e = f[3];
+                            while (e < bin.n && bin.a[e] != 0) e++;
+                            name = new String(bin.a, f[3], Math.max(0, e - f[3]), StandardCharsets.ISO_8859_1);
+                        }
+                        sb.append(String.format(Locale.ROOT, " %s(%08x) x%d %d%%", name, i32(bin.a, at + 8), i32(bin.a, at + 16), i32(bin.a, at + 20)));
+                    }
+                    log.accept(sb.toString());
+                } catch (RuntimeException e) {
+                    log.accept("  " + n + " cops: " + e);
+                }
+            }
+        }
+
         private void setText(int ptr, String text) {
             int at = bin.n;
             bin.add(latin(text + "\0"));
@@ -3180,6 +3212,7 @@ final class CarConverter {
             Vault fe = new Vault(disc.load("GLOBAL\\FE_ATTRIB.BIN"));
             fe.classes = v.classes;
             fe.typeNames = v.typeNames;
+            v.logCops(log);
             StringBuilder list = new StringBuilder();
             for (Kept k : addons) {
                 String node = k.car.toLowerCase(Locale.ROOT);
