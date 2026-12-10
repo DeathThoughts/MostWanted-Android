@@ -3214,6 +3214,20 @@ final class CarConverter {
             for (ScriptMod m : scripts) {
                 log.accept("script " + m.title);
                 applyScript(v, fe, m.script, log);
+                // a pvehicle the script gives a frontend (the Speedtest's) is a car to buy: on the list, a profile
+                // older than the script gets it as an add-on (src/game/car_mods.cpp), no name or logo of its own
+                for (String l : new String(m.script, StandardCharsets.ISO_8859_1).split("\n")) {
+                    String[] w = l.trim().split("\\s+");
+                    if (w.length != 6 || !w[0].equals("update_field") || !w[1].equals("pvehicle") || !w[3].equals("frontend")
+                            || !w[4].equals("Collection")) continue;
+                    String node = w[2].toLowerCase(Locale.ROOT), front = w[5].toLowerCase(Locale.ROOT);
+                    if (!v.has("pvehicle", node) || !fe.has("frontend", front)) continue;
+                    String line = String.format("%08x %08x 00000000 0 0 0 0 %s\n", attribKey(node), attribKey(front), node);
+                    if (list.indexOf(String.format("%08x ", attribKey(node))) < 0) {
+                        list.append(line);
+                        log.accept("  " + node + ": listed for the profiles that are older");
+                    }
+                }
             }
             byte[] attributes = v.write();
             Map<Integer, byte[]> memoryFiles = new HashMap<>();
@@ -3230,10 +3244,8 @@ final class CarConverter {
             first.put("GLOBAL\\FE_ATTRIB.BIN", fe.write());
             first.putAll(files);
             files = first;
-            if (!addons.isEmpty()) {
-                built.files.put("cars.txt", latin(list.toString()));
-                built.files.put("car_types.txt", latin((FIRST_ADDON_TYPE + addons.size()) + "\n"));
-            }
+            if (list.length() > 0) built.files.put("cars.txt", latin(list.toString()));
+            if (!addons.isEmpty()) built.files.put("car_types.txt", latin((FIRST_ADDON_TYPE + addons.size()) + "\n"));
         }
         buildZdir(disc, files, alias, dir, built);
         return built;

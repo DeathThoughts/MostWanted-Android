@@ -58,7 +58,7 @@ const std::vector<Car>& Cars() {
                             &format, &name) < 7 || !name)
                 continue;
             out.push_back({vehicle, frontend, texture, width, height, format});
-            SetOwnString(hash, line.substr(name));
+            if (hash) SetOwnString(hash, line.substr(name));  // 0: a script's car, the game names it
         }
         return out;
     }();
