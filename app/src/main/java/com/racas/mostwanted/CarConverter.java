@@ -2167,12 +2167,128 @@ final class CarConverter {
             return null;
         }
 
-        // a field the node has already, or one of its layout's, is there to set; a new entry is not made
-        String addField(String cls, String node, String field) {
+        // a field the node has already, or one of its layout's, is there to set; otherwise the node gets an entry of its
+        // own, its nearest ancestor's (value, type and flags), the record made again at the data's end with one more
+        String addField(String cls, String node, String field, Consumer<String> log) {
             if (!has(cls, node)) return "node " + node + " missing";
             Place p = fieldPlace(cls, node, field, 0);
             if (p.def == null) return "no such field";
-            if (p.bin < 0 && p.inline < 0) return "new entry (the parent's value stays)";
+            if (p.bin >= 0 || p.inline >= 0) return null;
+            return addEntry(cls, node, field, log);
+        }
+
+        // the entry of a field in a record, -1 if it has none
+        private int entryOf(int at, int fk) {
+            byte[] h = read(at + 20, 8);
+            int ne = i32(h, 0), nt = i32(h, 4) & 0xFFFF, ents = at + 32 + nt * 4;
+            for (int e = 0; e < ne; e++)
+                if (i32(read(ents + e * 12, 4), 0) == fk) return ents + e * 12;
+            return -1;
+        }
+
+        // the nearest of the node's ancestors with an entry for the field: its record, -1 if none
+        private int ancestorWith(int c, int at, int fk) {
+            for (int depth = 0; depth < 32; depth++) {
+                int parent = i32(read(at + 8, 4), 0);
+                if (parent == 0) return -1;
+                Integer up = colls.get(pair(c, parent));
+                if (up == null) return -1;
+                at = up;
+                if (entryOf(at, fk) >= 0) return at;
+            }
+            return -1;
+        }
+
+        private String addEntry(String cls, String node, String field, Consumer<String> log) {
+            int c = attribKey(cls), fk = attribKey(field);
+            int at = colls.get(pair(c, attribKey(node)));
+            int from = ancestorWith(c, at, fk);
+            if (from < 0) return "no ancestor has it";
+            int srcEnt = entryOf(from, fk);
+            byte[] src = read(srcEnt, 12);
+            byte[] sh = read(from, 32);
+            int srcNt = i32(sh, 24) & 0xFFFF;
+            int srcType = i32(read(from + 32 + u16(src, 8) * 4, 4), 0);
+            int flags = u16(src, 10);
+            byte[] h = read(at, 32);
+            int res = i32(h, 12), ne = i32(h, 20), ntWord = i32(h, 24), nt = ntWord & 0xFFFF;
+            int size = 32 + nt * 4 + ne * 12;
+            byte[] rec = read(at, size);
+            // the type among the node's, or one more
+            int ti = -1;
+            for (int t = 0; t < nt; t++) if (i32(rec, 32 + t * 4) == srcType) ti = t;
+            Buf out = new Buf();
+            out.add(rec, 0, 32 + nt * 4);
+            if (ti < 0) {
+                ti = nt;
+                out.add(ints(srcType));
+            }
+            int typesN = ti == nt ? nt + 1 : nt;
+            out.add(rec, 32 + nt * 4, ne * 12);
+            byte[] ent = new byte[12];
+            put32(ent, 0, fk);
+            put16(ent, 8, ti);
+            put16(ent, 10, flags);
+            if ((flags & 0x20) != 0) System.arraycopy(src, 4, ent, 4, 4);  // inline: the value itself
+            out.add(ent);
+            byte[] nr = out.bytes();
+            put32(nr, 20, ne + 1);
+            put32(nr, 24, (ntWord & 0xFFFF0000) | typesN);
+            if (res < ne + 1) put32(nr, 12, ne + 1);
+            newVlt.zeros(align(newVlt.n, 8) - newVlt.n);
+            int newAt = dataEnd + newVlt.n;
+            // the pointers the record had, at their new places, to the same values; the new entry's to a copy of the
+            // ancestor's value
+            int[] lf = allFix(at + 0x1C);
+            if (lf != null) addFixVlt(new int[] {newAt + 0x1C, lf[1], lf[2], lf[3]});
+            int oldEnts = at + 32 + nt * 4, newEnts = newAt + 32 + typesN * 4;
+            for (int e = 0; e < ne; e++) {
+                int[] f = allFix(oldEnts + e * 12 + 4);
+                if (f != null) addFixVlt(new int[] {newEnts + e * 12 + 4, f[1], f[2], f[3]});
+            }
+            if ((flags & 0x20) == 0) {
+                int[] sf = allFix(srcEnt + 4);
+                if (sf == null) return "ancestor's value not found";
+                int[] d = classes.get(c).fields.get(fk);
+                Integer al = aligns.get(pair(c, fk));
+                int nv = copy(sf[3], valueSize(sf[3], d, al == null ? 4 : al));
+                addFixVlt(new int[] {newEnts + ne * 12 + 4, sf[1], sf[2], nv});
+            }
+            newVlt.add(nr);
+            boolean moved = false;
+            for (int[] r : rows) if (r[1] == COLL_ROW && r[4] == at) { r[3] = nr.length; r[4] = newAt; moved = true; }
+            for (int[] r : newRows) if (r[1] == COLL_ROW && r[4] == at) { r[3] = nr.length; r[4] = newAt; moved = true; }
+            if (!moved) return "record's row not found";
+            colls.put(pair(c, attribKey(node)), newAt);
+            if (log != null) log.accept(String.format(Locale.ROOT, "  %s %s: entry %s added (record %d entries, reserve %d, shift %d, types %d)",
+                    cls, node, field, ne + 1, i32(nr, 12), i32(nr, 16), typesN));
+            return null;
+        }
+
+        // the node's own value goes back to its ancestor's (the field read as if the node had none of its own)
+        String deleteField(String cls, String node, String field) {
+            if (!has(cls, node)) return "node " + node + " missing";
+            int c = attribKey(cls), fk = attribKey(field);
+            int[] d = classes.get(c).fields.get(fk);
+            if (d == null) return "no such field";
+            if ((d[4] & 2) != 0) return "a layout field";
+            int at = colls.get(pair(c, attribKey(node)));
+            int mine = entryOf(at, fk);
+            if (mine < 0) return null;  // none of its own: it reads the ancestor's already
+            int from = ancestorWith(c, at, fk);
+            if (from < 0) return "no ancestor has it";
+            int srcEnt = entryOf(from, fk);
+            int myFlags = u16(read(mine, 12), 10), srcFlags = u16(read(srcEnt, 12), 10);
+            if ((myFlags & 0x20) != (srcFlags & 0x20)) return "values stored differently";
+            if ((myFlags & 0x20) != 0) {
+                write(mine + 4, read(srcEnt + 4, 4));
+                return null;
+            }
+            int[] mf = allFix(mine + 4), sf = allFix(srcEnt + 4);
+            if (mf == null || sf == null) return "value not found";
+            Integer al = aligns.get(pair(c, fk));
+            int n = Math.min(valueSize(mf[3], d, al == null ? 4 : al), valueSize(sf[3], d, al == null ? 4 : al));
+            System.arraycopy(bin.a, sf[3], bin.a, mf[3], n);
             return null;
         }
 
@@ -2519,7 +2635,10 @@ final class CarConverter {
                 why = v.copyFields(cls, w[2], w[3]);
             } else if (op.equals("add_field") && w.length >= 4) {
                 Matcher m = FIELD.matcher(w[3]);
-                why = m.matches() ? v.addField(cls, w[2], m.group(1)) : "field " + w[3];
+                why = m.matches() ? v.addField(cls, w[2], m.group(1), log) : "field " + w[3];
+            } else if (op.equals("delete_field") && w.length >= 4) {
+                Matcher m = FIELD.matcher(w[3]);
+                why = m.matches() ? v.deleteField(cls, w[2], m.group(1)) : "field " + w[3];
             } else if (op.equals("resize_field") && w.length >= 5) {
                 try {
                     why = v.resizeField(cls, w[2], w[3], Integer.parseInt(w[4]));

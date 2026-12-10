@@ -122,16 +122,18 @@ final class ModInstaller {
         return out;
     }
 
-    // the install script of an archive with no car in it: not the uninstall one
+    // the install script of an archive with no car in it: not the uninstall one, nor one in an Optional folder
     private static File scriptOf(Map<String, File> files) {
-        File found = null;
+        List<Map.Entry<String, File>> main = new ArrayList<>(), optional = new ArrayList<>();
         for (Map.Entry<String, File> e : files.entrySet()) {
-            String name = e.getKey().substring(e.getKey().lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
+            String path = e.getKey().toLowerCase(Locale.ROOT);
+            String name = path.substring(path.lastIndexOf('/') + 1);
             if (!name.endsWith(".nfsms") || name.contains("uninstall")) continue;
-            if (found != null) return null;  // more than one: which is meant is not known
-            found = e.getValue();
+            (path.contains("optional/") ? optional : main).add(e);
         }
-        return found;
+        if (main.size() == 1) return main.get(0).getValue();
+        if (main.isEmpty() && optional.size() == 1) return optional.get(0).getValue();
+        return null;  // more than one: which is meant is not known
     }
 
     private static String scriptTitle(Map<String, File> files, File script, String pageTitle) throws IOException {
