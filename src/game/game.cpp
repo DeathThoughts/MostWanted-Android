@@ -852,7 +852,32 @@ X86_EXTERN_FUNC(__imp__sub_0016D0C0);
 X86_FUNC(sub_0016D0C0) {
     __imp__sub_0016D0C0(ctx, base);
     const double game_rate = X87_ST(0);
+    // multiplied here at first; the player's log showed 4.0 given and the heat no faster: not the heat's gain, kept as
+    // the game's (HEAT GAIN is SetHeat's below)
+    if (g_heat_logged.fetch_add(1) < 20) LOGR("heat: rate %.3f", game_rate);
+}
+
+// IPerpetrator::SetHeat (0x16110, thiscall, the heat a float at [esp+4]; the heat kept at this+0x1C, AIPerpVehicle's
+// +0x86C, its GetHeat 0x336C0). HEAT GAIN: a small rise (as the pursuit's gain each frame, not a set level) times the
+// option. Logged at first, with the caller, to see who raises it
+X86_EXTERN_FUNC(__imp__sub_00016110);
+X86_FUNC(sub_00016110) {
+    static std::atomic<uint32_t> logged{0};
+    const uint32_t self = ctx.ecx, caller = kernel::R32(ctx.esp);
+    float now = 0, want = 0;
+    const uint32_t now_bits = kernel::R32(self + 0x1C), want_bits = kernel::R32(ctx.esp + 4);
+    std::memcpy(&now, &now_bits, 4);
+    std::memcpy(&want, &want_bits, 4);
     const uint32_t times = game::Opt().cheat_heat_rate;
-    if (times > 1) X87_ST(0) = game_rate * times;
-    if (g_heat_logged.fetch_add(1) < 20) LOGR("heat: rate %.3f, given %.3f", game_rate, double(X87_ST(0)));
+    float given = want;
+    const float rise = want - now;
+    if (times > 1 && rise > 0 && rise < 0.5f && now >= 0 && now <= 10) {
+        given = std::min(now + rise * float(times), 10.0f);
+        uint32_t bits;
+        std::memcpy(&bits, &given, 4);
+        kernel::W32(ctx.esp + 4, bits);
+    }
+    if (want != now && logged.fetch_add(1) < 80)
+        LOGR("heat: set %.4f -> %.4f, given %.4f (caller %08X)", double(now), double(want), double(given), caller);
+    __imp__sub_00016110(ctx, base);
 }
