@@ -63,7 +63,8 @@ struct Options {
     bool cheat_no_flats = false;
     bool cheat_never_busted = false;
     bool cheat_quick_reverse = false;  // reverse to first at any speed, src/game/game.cpp
-    bool cheat_any_speed = false;      // nitrous and the speedbreaker at any speed, src/game/game.cpp   // the bust meter kept at 0, src/game/game.cpp
+    bool cheat_any_speed = false;
+    uint32_t cheat_crash_mass = 1;     // the player's car this many times heavier in crashes alone, src/game/game.cpp      // nitrous and the speedbreaker at any speed, src/game/game.cpp   // the bust meter kept at 0, src/game/game.cpp
     bool cheat_instant_shift = false;  // a gear change takes no time, src/game/game.cpp
     uint32_t cheat_nos_boost = 1;      // the nitrous' torque boost (its part above 1) times this, src/game/game.cpp      // a spike strip punctures no tire, src/game/game.cpp
     bool cheat_all_cars = false;      // a new career's car list takes the cars not PlayerUsable too, src/game/game.cpp

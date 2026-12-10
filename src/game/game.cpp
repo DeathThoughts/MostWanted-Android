@@ -915,12 +915,60 @@ X86_FUNC(sub_0003EAF0) {
     if (meter > 0 && logged.fetch_add(1) < 5) LOGR("busted: the meter rose %.3f, kept at 0", double(meter));
 }
 
-// the nitrous' update (0x1E6930, thiscall, ret 0x0C): no nitrous below 10 mph (0x3E241C) or 5 (0x3E23B0) at
+// the speedbreaker's heavier car (0x1B2EC0 and on): the first player (0x495EA4, their count 0x495EAC), its simable
+// (slot 1), the simable's rigid body (its owner at +4, the interface 0x11CA0 by 0x169A80), the mass (simable slot 21,
+// then slot 6, on the x87), and the rigid body's slot 1 given the mass times 2 (0x4680C4) or 0 again: a mass for crashes
+// alone (the rigid body's +0x3C, above 1 when set, 0x205D30), the car's pace left as it is. CAR WEIGHT IN CRASHES sets it
+// so from the nitrous' update (a guest's frame, its context at hand) twice a second, the speedbreaker's own put back
+// after; to 0 once when turned off
+void CrashMass(X86Context& ctx) {
+    static uint32_t ticks = 0, given = 1;
+    const uint32_t times = game::Opt().cheat_crash_mass;
+    if (times == given && (times <= 1 || ++ticks % 30)) return;
+    if (!kernel::R32(0x495EAC)) return;
+    const uint32_t list = kernel::R32(0x495EA4), player = list ? kernel::R32(list) : 0;
+    if (!player) return;
+    const uint32_t ecx = ctx.ecx;
+    auto call = [&](uint32_t self, uint32_t slot, std::initializer_list<uint32_t> args) {
+        ctx.ecx = self;
+        return kernel::CallGuest(ctx, kernel::R32(kernel::R32(self) + slot * 4), args);
+    };
+    const uint32_t simable = call(player, 1, {});
+    uint32_t body = 0;
+    if (simable && kernel::R32(simable + 4)) {
+        ctx.ecx = kernel::R32(simable + 4);
+        body = kernel::CallGuest(ctx, 0x169A80, {0x11CA0});
+    }
+    float mass = 0;
+    if (body && times > 1) {
+        const uint32_t obj = call(simable, 21, {});
+        if (obj) {
+            call(obj, 6, {});
+            mass = float(X87_ST(0));
+            x87_pop(ctx);
+        }
+    }
+    if (body && (times <= 1 || mass > 0)) {
+        const float want = times > 1 ? mass * float(times) : 0.0f;
+        uint32_t bits;
+        std::memcpy(&bits, &want, 4);
+        call(body, 1, {bits});
+        if (given != times) LOGR("crash mass: %.0f kg, given %.0f", double(mass), double(want));
+        given = times;
+    }
+    ctx.ecx = ecx;
+}
+
+// the nitrous' update (0x1E6930, thiscall, ret 0x0C, its factor on the x87): no nitrous below 10 mph (0x3E241C) or 5 (0x3E23B0) at
 // 0x1E6A07 and 0x1E6A22. Those two read elsewhere too, so NITRO AND SPEEDBREAKER AT ANY SPEED makes them 0 for this
 // call alone
 X86_EXTERN_FUNC(__imp__sub_001E6930);
 X86_FUNC(sub_001E6930) {
-    if (!game::Opt().cheat_any_speed) return __imp__sub_001E6930(ctx, base);
+    if (!game::Opt().cheat_any_speed) {
+        __imp__sub_001E6930(ctx, base);
+        CrashMass(ctx);
+        return;
+    }
     constexpr uint32_t kTen = 0x3E241C, kFive = 0x3E23B0;
     const uint32_t ten = kernel::R32(kTen), five = kernel::R32(kFive);
     kernel::W32(kTen, 0);
@@ -928,6 +976,7 @@ X86_FUNC(sub_001E6930) {
     __imp__sub_001E6930(ctx, base);
     kernel::W32(kTen, ten);
     kernel::W32(kFive, five);
+    CrashMass(ctx);
 }
 
 // a gear change's time (0x1F4410, thiscall on EngineRacer, the gear at [esp+4]: the transmission's SHIFT_SPEED, its

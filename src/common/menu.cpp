@@ -107,6 +107,9 @@ const char* const kHeatRateNames[] = {"1X", "2X", "4X", "8X", "16X", "32X", "64X
 // Options::cheat_nos_boost
 constexpr uint32_t kNosBoosts[] = {1, 2, 5, 10};
 const char* const kNosBoostNames[] = {"1X", "2X", "5X", "10X"};
+// Options::cheat_crash_mass
+constexpr uint32_t kCrashMasses[] = {1, 2, 5, 10, 25};
+const char* const kCrashMassNames[] = {"GAME'S", "2X", "5X", "10X", "25X"};
 // Options::cheat_heat_force
 constexpr uint32_t kHeatForces[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
 const char* const kHeatForceNames[] = {"OFF", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"};
@@ -275,7 +278,7 @@ enum RowId { kRenderResolution, kMaxFps, kVsync, kFpsCounter, kAniso, kAudioOutp
              kSubStyle, kSubSize, kSubBackground, kSubPosition, kSubOutline, kSubNames, kSubColors, kCheatHeatCap,
              kCheatHeatRate, kCheatNoRevLimiter, kCheatAllCars, kCheatHeatForce, kCheatNoFlats,
              kCheatInstantShift, kCheatNosBoost, kCheatNeverBusted,
-             kCheatQuickReverse, kCheatAnySpeed };
+             kCheatQuickReverse, kCheatAnySpeed, kCheatCrashMass };
 
 using rows::Kind;
 using rows::Row;
@@ -358,6 +361,7 @@ constexpr Row kCheatRows[] = {
     {Kind::Value, kCheatNeverBusted, "NEVER BUSTED"},
     {Kind::Value, kCheatQuickReverse, "REVERSE TO FIRST AT ANY SPEED"},
     {Kind::Value, kCheatAnySpeed, "NITRO AND SPEEDBREAKER AT ANY SPEED"},
+    {Kind::Value, kCheatCrashMass, "CAR WEIGHT IN CRASHES"},
     {Kind::Value, kCheatAllCars, "ALL CARS IN CAR LOT (NEW SAVE)"},
 };
 
@@ -522,6 +526,9 @@ bool StepGraphicsRow(int id, int step, Settings& s, char (&text)[64]) {
         case kCheatHeatRate:
             std::snprintf(text, sizeof(text), "%s", kHeatRateNames[StepTable(kHeatRates, o.cheat_heat_rate, step)]);
             return true;
+        case kCheatCrashMass:
+            std::snprintf(text, sizeof(text), "%s", kCrashMassNames[StepTable(kCrashMasses, o.cheat_crash_mass, step)]);
+            return true;
         case kCheatNosBoost:
             std::snprintf(text, sizeof(text), "%s", kNosBoostNames[StepTable(kNosBoosts, o.cheat_nos_boost, step)]);
             return true;
@@ -647,6 +654,7 @@ void RestoreDefaults(int page) {
         o.cheat_never_busted = none.cheat_never_busted;
         o.cheat_quick_reverse = none.cheat_quick_reverse;
         o.cheat_any_speed = none.cheat_any_speed;
+        o.cheat_crash_mass = none.cheat_crash_mass;
         o.cheat_nos_boost = none.cheat_nos_boost;
         Changed();
         return;
