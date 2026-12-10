@@ -125,6 +125,8 @@ const app::GameInfo app::kGame = {
                 {"cheat_no_flats", &game::Opt().cheat_no_flats, nullptr},
                 {"cheat_instant_shift", &game::Opt().cheat_instant_shift, nullptr},
                 {"cheat_never_busted", &game::Opt().cheat_never_busted, nullptr},
+                {"cheat_quick_reverse", &game::Opt().cheat_quick_reverse, nullptr},
+                {"cheat_any_speed", &game::Opt().cheat_any_speed, nullptr},
                 {"cheat_nos_boost", nullptr, &game::Opt().cheat_nos_boost},
                 {"force_subtitles", &game::Opt().force_subtitles, nullptr},
                 {"police_subtitles", &game::Opt().police_subtitles, nullptr},

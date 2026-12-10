@@ -350,6 +350,19 @@ void MusicFrame(X86Context& ctx) {
 constexpr uint32_t kReturnFalse = 0x1BA680;
 constexpr struct { uint32_t slot, game; } kRevLimiters[] = {{0x3E2D08 + 13 * 4, 0x1BA630}, {0x3E3598 + 13 * 4, 0x201780}};
 
+// a float the game reads at one place alone, set to the cheat's value or back to the game's
+void HeldFloat(uint32_t at, bool on, float cheat, float game) {
+    const float want = on ? cheat : game;
+    uint32_t bits;
+    std::memcpy(&bits, &want, 4);
+    if (kernel::R32(at) != bits) kernel::W32(at, bits);
+}
+
+// the speedbreaker's least speed, 30 mph (0x3E55E0, read at 0x20E587 alone: 0x20E540, can it start); reverse's most
+// speed to first, -5 (0x3E23FC, read at 0x1EE6D6 alone: 0x1EE650, the player's gear from the pedals, the gas in reverse
+// braking till then)
+constexpr uint32_t kSpeedbreakerLeast = 0x3E55E0, kReverseMost = 0x3E23FC;
+
 void NoRevLimiter(bool on) {
     static bool logged;
     for (const auto& r : kRevLimiters) {
@@ -367,6 +380,8 @@ void NoRevLimiter(bool on) {
 void ApplyCheats() {
     const Options& o = Opt();
     kernel::G<uint8_t>(kInfiniteNos) = o.cheat_nos ? 1 : 0;
+    HeldFloat(kSpeedbreakerLeast, o.cheat_any_speed, 0.0f, 30.0f);
+    HeldFloat(kReverseMost, o.cheat_quick_reverse, -100000.0f, -5.0f);
     kernel::G<uint8_t>(kInfiniteSpeedbreaker) = o.cheat_speedbreaker ? 1 : 0;
     if (o.cheat_cash) {
         uint32_t db = kernel::R32(kFeDatabase);
@@ -898,6 +913,21 @@ X86_FUNC(sub_0003EAF0) {
     float meter = 0;
     std::memcpy(&meter, &before, 4);
     if (meter > 0 && logged.fetch_add(1) < 5) LOGR("busted: the meter rose %.3f, kept at 0", double(meter));
+}
+
+// the nitrous' update (0x1E6930, thiscall, ret 0x0C): no nitrous below 10 mph (0x3E241C) or 5 (0x3E23B0) at
+// 0x1E6A07 and 0x1E6A22. Those two read elsewhere too, so NITRO AND SPEEDBREAKER AT ANY SPEED makes them 0 for this
+// call alone
+X86_EXTERN_FUNC(__imp__sub_001E6930);
+X86_FUNC(sub_001E6930) {
+    if (!game::Opt().cheat_any_speed) return __imp__sub_001E6930(ctx, base);
+    constexpr uint32_t kTen = 0x3E241C, kFive = 0x3E23B0;
+    const uint32_t ten = kernel::R32(kTen), five = kernel::R32(kFive);
+    kernel::W32(kTen, 0);
+    kernel::W32(kFive, 0);
+    __imp__sub_001E6930(ctx, base);
+    kernel::W32(kTen, ten);
+    kernel::W32(kFive, five);
 }
 
 // a gear change's time (0x1F4410, thiscall on EngineRacer, the gear at [esp+4]: the transmission's SHIFT_SPEED, its
