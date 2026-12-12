@@ -2515,6 +2515,40 @@ final class CarConverter {
             }
         }
 
+        // a node's own fields (not its parent's) by key, their bytes (16 at most): to see by its values what a field a
+        // name is not known for holds, and what two nodes differ in
+        void logNode(Consumer<String> log, String cls, String node) {
+            int c = attribKey(cls);
+            VltClass vc = classes.get(c);
+            if (vc == null) return;
+            try {
+                if (!has(cls, node)) {
+                    log.accept("  " + cls + " " + node + ": none");
+                    return;
+                }
+            } catch (RuntimeException e) {
+                return;
+            }
+            List<Integer> keys = new ArrayList<>(vc.fields.keySet());
+            Collections.sort(keys, Integer::compareUnsigned);
+            StringBuilder sb = new StringBuilder("  " + cls + " " + node + ":");
+            for (int fk : keys) {
+                int[] d = vc.fields.get(fk);
+                try {
+                    Place p = fieldPlace(c, node, fk, 0);
+                    byte[] v;
+                    if (p.inline >= 0) v = read(p.inline, 4);
+                    else if (p.bin >= 0) v = Arrays.copyOfRange(bin.a, p.bin, Math.min(bin.n, p.bin + Math.min(16, Math.max(4, d[2]))));
+                    else continue;
+                    sb.append(String.format(Locale.ROOT, " %08x=", fk));
+                    for (byte x : v) sb.append(String.format(Locale.ROOT, "%02x", x & 0xFF));
+                } catch (RuntimeException e) {
+                    sb.append(String.format(Locale.ROOT, " %08x=?", fk));
+                }
+            }
+            log.accept(sb.toString());
+        }
+
         // pursuitlevels' fields by key (the names not in the vault): type, place, size, count and flags, and for a
         // one-value field of 4 bytes its value at heats 1, 3, 5 and 10, as an integer and a float. To find by its values a
         // field a name is not known for yet (the backup's timer)
@@ -3250,6 +3284,7 @@ final class CarConverter {
             fe.typeNames = v.typeNames;
             v.logCops(log);
             v.logPursuitFields(log);
+            for (String n : new String[] {"speedtest", "bmwm3gtre46", "bmwm3gtr", "bmwm3gtrh", "default"}) v.logNode(log, "pvehicle", n);
             StringBuilder list = new StringBuilder();
             for (Kept k : addons) {
                 String node = k.car.toLowerCase(Locale.ROOT);
