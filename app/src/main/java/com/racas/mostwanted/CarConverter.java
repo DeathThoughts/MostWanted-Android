@@ -2332,26 +2332,28 @@ final class CarConverter {
                 }
                 if (base < 0) return "not in this node";
             }
-            int cap = u16(bin.a, base + 2), el = u16(bin.a, base + 4);
-            if (n <= cap) {
-                put16(bin.a, base, n);
+            int room = u16(bin.a, base), count = u16(bin.a, base + 2), el = u16(bin.a, base + 4);
+            int head = align(8, al);
+            if (n <= room) {
+                if (n > count) arrayItem(base, n - 1, al);  // the new items the last one's
+                else put16(bin.a, base + 2, n);
                 return null;
             }
-            if (fix == null) return "past the layout's room " + cap;
-            int head = align(8, al), oldSize = head + cap * el;
+            if (fix == null) return "past the layout's room " + room;
+            int oldSize = head + room * el;
             int nb = copy(base, oldSize);
             bin.zeros(head + n * el - oldSize);
             put16(bin.a, nb, n);
-            put16(bin.a, nb + 2, n);
             fix[3] = nb;
+            arrayItem(nb, n - 1, al);
             return null;
         }
 
 
         private int valueSize(int off, int[] d, int al) {
             if ((d[4] & 1) != 0) {
-                int cap = u16(bin.a, off + 2), el = u16(bin.a, off + 4);
-                return align(8, al) + cap * el;
+                int room = u16(bin.a, off), el = u16(bin.a, off + 4);
+                return align(8, al) + room * el;
             }
             return d[2];
         }
@@ -2406,11 +2408,19 @@ final class CarConverter {
             return out;
         }
 
+        // an Attrib array's head: its room (+0), its count (+2, what the game reads: 0x482F0, the top gear from it
+        // at 0x1FECB0), the element's size (+4). An item past the count, inside the room, makes the count reach it,
+        // the items made so given the last one's value
         private int arrayItem(int base, int index, int al) {
-            int count = u16(bin.a, base), cap = u16(bin.a, base + 2), el = u16(bin.a, base + 4);
-            if (index >= cap) return -1;
-            if (index >= count) put16(bin.a, base, index + 1);
-            return base + align(8, al) + index * el;
+            int room = u16(bin.a, base), count = u16(bin.a, base + 2), el = u16(bin.a, base + 4);
+            if (index >= room) return -1;
+            int items = base + align(8, al);
+            if (index >= count) {
+                for (int k = count; k <= index; k++)
+                    if (count > 0) System.arraycopy(bin.a, items + (count - 1) * el, bin.a, items + k * el, el);
+                put16(bin.a, base + 2, index + 1);
+            }
+            return items + index * el;
         }
 
         // null, or why not
@@ -2507,8 +2517,8 @@ final class CarConverter {
                         log.accept("  " + n + " cops: " + (p.bin < 0 && p.base >= 0 ? "inherited" : "unknown layout"));
                         continue;
                     }
-                    int count = u16(bin.a, p.base), cap = u16(bin.a, p.base + 2);
-                    StringBuilder sb = new StringBuilder("  " + n + " cops (" + count + " of " + cap + "):");
+                    int count = u16(bin.a, p.base + 2), room = u16(bin.a, p.base);
+                    StringBuilder sb = new StringBuilder("  " + n + " cops (" + count + ", room " + room + "):");
                     for (int k = 0; k < count; k++) {
                         int at = p.base + align(8, p.al) + k * COP_RECORD;
                         int[] f = binFix.get(at + 12);
@@ -2544,7 +2554,7 @@ final class CarConverter {
                 write(p.inline, v);
                 return null;
             }
-            int n = p.base >= 0 ? u16(bin.a, p.base) : 1, el = p.base >= 0 ? u16(bin.a, p.base + 4) : p.def[2];
+            int n = p.base >= 0 ? u16(bin.a, p.base + 2) : 1, el = p.base >= 0 ? u16(bin.a, p.base + 4) : p.def[2];
             for (int i = 0; i < n; i++)
                 for (int j = 0; j + 4 <= el; j += 4) {
                     int at = p.bin + i * el + j;
@@ -2561,7 +2571,7 @@ final class CarConverter {
                 if (p.def == null) return "?";
                 if (p.inline >= 0) return String.format(Locale.ROOT, "%.3f", Float.intBitsToFloat(i32(read(p.inline, 4), 0)));
                 if (p.bin < 0) return "parent's";
-                int n = p.base >= 0 ? u16(bin.a, p.base) : 1, el = p.base >= 0 ? u16(bin.a, p.base + 4) : p.def[2];
+                int n = p.base >= 0 ? u16(bin.a, p.base + 2) : 1, el = p.base >= 0 ? u16(bin.a, p.base + 4) : p.def[2];
                 StringBuilder sb = new StringBuilder();
                 for (int i = 0; i < n && i < 12; i++)
                     for (int j = 0; j + 4 <= el && j < 16; j += 4)
@@ -3403,7 +3413,7 @@ final class CarConverter {
             }
             for (String n : new String[] {"speedtest", "m3speedtest"})
                 for (String[] cf : new String[][] {{"engine", "TORQUE"}, {"engine", "RED_LINE"}, {"engine", "MAX_RPM"},
-                        {"engine", "SPEED_LIMITER"}, {"transmission", "GEAR_RATIO"}, {"transmission", "FINAL_GEAR"}})
+                        {"engine", "SPEED_LIMITER"}, {"transmission", "GEAR_RATIO"}, {"transmission", "GEAR_EFFICIENCY"}, {"transmission", "FINAL_GEAR"}})
                     if (v.has(cf[0], n)) log.accept("  " + cf[0] + " " + n + " " + cf[1] + ": " + v.floatsText(cf[0], n, cf[1]));
             byte[] attributes = v.write();
             Map<Integer, byte[]> memoryFiles = new HashMap<>();
