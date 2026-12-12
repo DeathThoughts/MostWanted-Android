@@ -278,7 +278,7 @@ enum RowId { kRenderResolution, kMaxFps, kVsync, kFpsCounter, kAniso, kAudioOutp
              kSubStyle, kSubSize, kSubBackground, kSubPosition, kSubOutline, kSubNames, kSubColors, kCheatHeatCap,
              kCheatHeatRate, kCheatNoRevLimiter, kCheatAllCars, kCheatHeatForce, kCheatNoFlats,
              kCheatInstantShift, kCheatNosBoost, kCheatNeverBusted,
-             kCheatQuickReverse, kCheatAnySpeed, kCheatCrashMass, kSpeedtestReset };
+             kCheatQuickReverse, kCheatAnySpeed, kCheatCrashMass, kM3SpeedtestLook };
 
 using rows::Kind;
 using rows::Row;
@@ -362,7 +362,7 @@ constexpr Row kCheatRows[] = {
     {Kind::Value, kCheatQuickReverse, "REVERSE TO FIRST AT ANY SPEED"},
     {Kind::Value, kCheatAnySpeed, "NITRO AND SPEEDBREAKER AT ANY SPEED"},
     {Kind::Value, kCheatCrashMass, "CAR WEIGHT IN CRASHES"},
-    {Kind::Value, kSpeedtestReset, "SPEEDTEST: RESET LOOK"},
+    {Kind::Value, kM3SpeedtestLook, "M3 SPEEDTEST: CAREER START LOOK"},
     {Kind::Value, kCheatAllCars, "ALL CARS IN CAR LOT (NEW SAVE)"},
 };
 
@@ -447,7 +447,7 @@ bool* ToggleFlag(Settings& s, int id) {
         case kCheatNeverBusted: return &o.cheat_never_busted;
         case kCheatQuickReverse: return &o.cheat_quick_reverse;
         case kCheatAnySpeed: return &o.cheat_any_speed;
-        case kSpeedtestReset: return &o.speedtest_reset;
+        case kM3SpeedtestLook: return &o.m3_speedtest_look;
         case kSkipMovies: return &o.skip_movies;
         case kForceSubtitles: return &o.force_subtitles;
         case kPoliceSubtitles: return &o.police_subtitles;
@@ -657,7 +657,7 @@ void RestoreDefaults(int page) {
         o.cheat_quick_reverse = none.cheat_quick_reverse;
         o.cheat_any_speed = none.cheat_any_speed;
         o.cheat_crash_mass = none.cheat_crash_mass;
-        o.speedtest_reset = none.speedtest_reset;
+        o.m3_speedtest_look = none.m3_speedtest_look;
         o.cheat_nos_boost = none.cheat_nos_boost;
         Changed();
         return;

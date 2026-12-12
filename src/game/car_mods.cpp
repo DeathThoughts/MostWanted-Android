@@ -152,38 +152,48 @@ uint32_t ModCarTexture(X86Context& ctx, uint32_t hash) {
 
 uint32_t ListedHandle(uint32_t table, uint32_t handle);
 
-// The Speedtest BMWs' customizations (the list's +0xFA0, 0x198 each, a record's slot at its +0x10) made blank again, as
-// 0x133870 makes a new one: 0x116 bytes of 0xFF, then 0 to +0x194 (its slot byte kept). Build a043e36 gave them the
-// preset M3GTRCAREERSTART's (0x126C50), which a Speedtest (its own model) wears wrong. Once when turned on
-void SpeedtestReset(uint32_t table) {
-    constexpr uint32_t kSpeedtest = 0x4C23EB8B, kCustomStart = 0xFA0;
-    static bool done = false;
-    if (!game::Opt().speedtest_reset) {
+// The M3 Speedtest (pvehicle m3speedtest, made by a script: the career start BMW M3 GTR, bmwm3gtre46, with the Speedtest's
+// engine, gearbox, brakes, chassis, tires and nitrous) given the looks of the career's first car, the preset ride
+// M3GTRCAREERSTART (its name at 0x3D975C), whose model it shares: the preset by its name's hash (0x157E40, cdecl) and
+// 0x24FED0 (cdecl), then the car's customization (the list's +0xFA0, 0x198 each, its slot the record's +0x10) made the
+// preset's by 0x126C50 (thiscall (the preset)), as 0x133F90 does, the record's keys left. Only that car: the M3s of the
+// game (Razor's among them) are other cars. Once when turned on, each such car; again when one is bought
+void M3SpeedtestLook(X86Context& ctx, uint32_t table) {
+    constexpr uint32_t kM3Speedtest = 0x81C7309B, kPresetName = 0x3D975C, kCustomStart = 0xFA0;
+    static bool done = false, told = false;
+    if (!game::Opt().m3_speedtest_look) {
         done = false;
         return;
     }
     if (done) return;
-    uint32_t reset = 0;
+    uint32_t given = 0, preset = 0;
     for (uint32_t i = 0; i < kEntries; i++) {
         const uint32_t entry = table + i * kEntry;
-        if (kernel::R32(entry) == kEmpty || kernel::R32(entry + kVehicle) != kSpeedtest) continue;
+        if (kernel::R32(entry) == kEmpty || kernel::R32(entry + kVehicle) != kM3Speedtest) continue;
         const uint8_t slot = *static_cast<uint8_t*>(kernel::HostPtr(entry + kCustomization));
         if (slot == kNoSlot || slot >= 0x4B) continue;
-        uint8_t* c = static_cast<uint8_t*>(kernel::HostPtr(table + kCustomStart + slot * kCustomizationSize));
-        std::memset(c, 0xFF, 0x116);
-        std::memset(c + 0x116, 0, 0x194 - 0x116);
-        reset++;
+        if (!preset) {
+            preset = kernel::CallGuest(ctx, 0x24FED0, {kernel::CallGuest(ctx, 0x157E40, {kPresetName})});
+            if (!preset) {
+                LOGR("m3 speedtest: the preset M3GTRCAREERSTART not found");
+                done = true;
+                return;
+            }
+        }
+        const uint32_t ecx = ctx.ecx;
+        ctx.ecx = table + kCustomStart + slot * kCustomizationSize;
+        kernel::CallGuest(ctx, 0x126C50, {preset});
+        ctx.ecx = ecx;
+        given++;
     }
-    // the menu can turn it on before the career is loaded: keep looking until a Speedtest is found
-    static bool told = false;
-    if (reset == 0) {
-        if (!told) LOGR("speedtest: no Speedtest in the career yet, still looking");
+    if (!given) {
+        if (!told) LOGR("m3 speedtest: none in the career yet (buy it in the Car Lot), still looking");
         told = true;
         return;
     }
     done = true;
     told = false;
-    LOGR("speedtest: the looks of %u car(s) reset", reset);
+    LOGR("m3 speedtest: the career start M3's looks given to %u car(s)", given);
 }
 
 // game thread, at each present
@@ -194,7 +204,7 @@ void ModCarsFrame(X86Context& ctx) {
         static uint32_t looks = 0;
         if (profile && mem::IsCommitted(profile + kPlayerCarDb + 0x8728 + 0x38 * 25) && kernel::R32(profile + kPlayerCarDb) != kEmpty &&
             ++looks % 60 == 0)
-            SpeedtestReset(profile + kPlayerCarDb);
+            M3SpeedtestLook(ctx, profile + kPlayerCarDb);
     }
     const std::vector<Car>& cars = Cars();
     const std::vector<uint32_t>& removed = RemovedCars();

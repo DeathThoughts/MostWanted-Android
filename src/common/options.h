@@ -64,7 +64,7 @@ struct Options {
     bool cheat_never_busted = false;
     bool cheat_quick_reverse = false;  // reverse to first at any speed, src/game/game.cpp
     bool cheat_any_speed = false;
-    bool speedtest_reset = false;      // the Speedtest BMWs' looks back to none (stock), once when turned on, src/game/car_mods.cpp
+    bool m3_speedtest_look = false;      // the M3 Speedtest (a script's car) given the career start M3's looks, once when turned on, src/game/car_mods.cpp
     uint32_t cheat_crash_mass = 1;     // the player's car this many times heavier in crashes alone, src/game/game.cpp      // nitrous and the speedbreaker at any speed, src/game/game.cpp   // the bust meter kept at 0, src/game/game.cpp
     bool cheat_instant_shift = false;  // a gear change takes no time, src/game/game.cpp
     uint32_t cheat_nos_boost = 1;      // the nitrous' torque boost (its part above 1) times this, src/game/game.cpp      // a spike strip punctures no tire, src/game/game.cpp

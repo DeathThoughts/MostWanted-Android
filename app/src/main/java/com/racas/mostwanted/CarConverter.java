@@ -252,6 +252,18 @@ final class CarConverter {
         return new int[] {a, b, c};
     }
 
+    // a name, or a key as 0x and 8 hex digits: for the game's collections whose names are not known
+    static int nameKey(String s) {
+        if (s.length() == 10 && (s.startsWith("0x") || s.startsWith("0X"))) {
+            try {
+                return (int) Long.parseLong(s.substring(2), 16);
+            } catch (NumberFormatException e) {
+                // a name after all
+            }
+        }
+        return attribKey(s);
+    }
+
     // Attrib::StringToKey, Jenkins' lookup2 from 0xABCDEF00 (0x047520)
     static int attribKey(String s) {
         byte[] k = latin(s);
@@ -2107,7 +2119,7 @@ final class CarConverter {
         }
 
         void cloneNode(String cls, String src, String dst, String parent) {
-            cloneUnder(cls, src, dst, parent == null ? null : attribKey(parent));
+            cloneUnder(cls, src, dst, parent == null || parent.equals("-") ? null : attribKey(parent));  // "-": the source's parent
         }
 
         // the nodes a script made here, by class and key: theirs to make again
@@ -2432,7 +2444,7 @@ final class CarConverter {
                 Integer m = MEMBERS.get(member);
                 if (m == null) return "unknown member " + member;
                 at = m;
-                raw = member.equals("Collection") || member.equals("Class") ? ints(attribKey(text)) : packFloat(text);
+                raw = member.equals("Collection") || member.equals("Class") ? ints(nameKey(text)) : packFloat(text);
             } else {
                 String type = typeNames.get(p.def[0]);
                 raw = packScalar(text, type == null ? "" : type, p.def[2]);

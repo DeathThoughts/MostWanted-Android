@@ -128,7 +128,7 @@ const app::GameInfo app::kGame = {
                 {"cheat_quick_reverse", &game::Opt().cheat_quick_reverse, nullptr},
                 {"cheat_any_speed", &game::Opt().cheat_any_speed, nullptr},
                 {"cheat_crash_mass", nullptr, &game::Opt().cheat_crash_mass},
-                {"speedtest_reset", &game::Opt().speedtest_reset, nullptr},
+                {"m3_speedtest_look", &game::Opt().m3_speedtest_look, nullptr},
                 {"cheat_nos_boost", nullptr, &game::Opt().cheat_nos_boost},
                 {"force_subtitles", &game::Opt().force_subtitles, nullptr},
                 {"police_subtitles", &game::Opt().police_subtitles, nullptr},
