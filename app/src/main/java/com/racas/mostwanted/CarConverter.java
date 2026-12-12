@@ -2529,6 +2529,50 @@ final class CarConverter {
 
         // a node's own fields (not its parent's) by key, their bytes (16 at most): to see by its values what a field a
         // name is not known for holds, and what two nodes differ in
+        // a field's floats (every element of an array, every float of an element), times k: for this port's own scripts
+        // (scale_field), the game's values unknown here. Only types of floats
+        String scaleField(String cls, String node, String field, float k) {
+            Place p = fieldPlace(cls, node, field, 0);
+            if (p.def == null) return "no such field";
+            if (p.bin < 0 && p.inline < 0) return "not in this node";
+            String type = typeNames.get(p.def[0]);
+            if (type == null || !(type.contains("Float") || type.contains("Graph") || type.contains("Vector")))
+                return "type " + (type == null ? String.format(Locale.ROOT, "%08x", p.def[0]) : type);
+            if (p.inline >= 0) {
+                byte[] v = read(p.inline, 4);
+                put32(v, 0, Float.floatToRawIntBits(Float.intBitsToFloat(i32(v, 0)) * k));
+                write(p.inline, v);
+                return null;
+            }
+            int n = p.base >= 0 ? u16(bin.a, p.base) : 1, el = p.base >= 0 ? u16(bin.a, p.base + 4) : p.def[2];
+            for (int i = 0; i < n; i++)
+                for (int j = 0; j + 4 <= el; j += 4) {
+                    int at = p.bin + i * el + j;
+                    put32(bin.a, at, Float.floatToRawIntBits(Float.intBitsToFloat(i32(bin.a, at)) * k));
+                }
+            return null;
+        }
+
+        // a field's floats as text, every element: for the install log
+        String floatsText(String cls, String node, String field) {
+            try {
+                if (!has(cls, node)) return "-";
+                Place p = fieldPlace(cls, node, field, 0);
+                if (p.def == null) return "?";
+                if (p.inline >= 0) return String.format(Locale.ROOT, "%.3f", Float.intBitsToFloat(i32(read(p.inline, 4), 0)));
+                if (p.bin < 0) return "parent's";
+                int n = p.base >= 0 ? u16(bin.a, p.base) : 1, el = p.base >= 0 ? u16(bin.a, p.base + 4) : p.def[2];
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < n && i < 12; i++)
+                    for (int j = 0; j + 4 <= el && j < 16; j += 4)
+                        sb.append(sb.length() == 0 ? "" : " ").append(String.format(Locale.ROOT, "%.3f",
+                                Float.intBitsToFloat(i32(bin.a, p.bin + i * el + j))));
+                return sb.toString();
+            } catch (RuntimeException e) {
+                return "?";
+            }
+        }
+
         void logNode(Consumer<String> log, String cls, String node) {
             int c = attribKey(cls);
             VltClass vc = classes.get(c);
@@ -2753,6 +2797,17 @@ final class CarConverter {
             } else if (op.equals("delete_field") && w.length >= 4) {
                 Matcher m = FIELD.matcher(w[3]);
                 why = m.matches() ? v.deleteField(cls, w[2], m.group(1)) : "field " + w[3];
+            } else if (op.equals("scale_field") && w.length >= 5) {
+                Matcher m = FIELD.matcher(w[3]);
+                if (!m.matches()) why = "field " + w[3];
+                else if (!v.has(cls, w[2])) why = "node " + w[2] + " missing";
+                else {
+                    try {
+                        why = v.scaleField(cls, w[2], m.group(1), Float.parseFloat(w[4]));
+                    } catch (NumberFormatException e) {
+                        why = "factor " + w[4];
+                    }
+                }
             } else if (op.equals("resize_field") && w.length >= 5) {
                 try {
                     why = v.resizeField(cls, w[2], w[3], Integer.parseInt(w[4]));
@@ -3346,6 +3401,10 @@ final class CarConverter {
                     }
                 }
             }
+            for (String n : new String[] {"speedtest", "m3speedtest"})
+                for (String[] cf : new String[][] {{"engine", "TORQUE"}, {"engine", "RED_LINE"}, {"engine", "MAX_RPM"},
+                        {"engine", "SPEED_LIMITER"}, {"transmission", "GEAR_RATIO"}, {"transmission", "FINAL_GEAR"}})
+                    if (v.has(cf[0], n)) log.accept("  " + cf[0] + " " + n + " " + cf[1] + ": " + v.floatsText(cf[0], n, cf[1]));
             byte[] attributes = v.write();
             Map<Integer, byte[]> memoryFiles = new HashMap<>();
             memoryFiles.put(bhash("GLOBAL\\ATTRIBUTES.BIN"), attributes);
