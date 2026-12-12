@@ -152,8 +152,56 @@ uint32_t ModCarTexture(X86Context& ctx, uint32_t hash) {
 
 uint32_t ListedHandle(uint32_t table, uint32_t handle);
 
+// The Speedtest BMW (pvehicle speedtest, a script's car) given the looks of the career's first car, the preset ride
+// M3GTRCAREERSTART (its name at 0x3D975C): the preset by its name's hash (0x157E40, cdecl) and 0x24FED0 (cdecl), then a
+// car's customization (the list's +0xFA0, 0x198 each, its slot the record's +0x10) made the preset's by 0x126C50
+// (thiscall (the preset)), as 0x133F90 does, the record's keys left: the parts, paint and vinyl, the car the Speedtest
+// still. Once when turned on, each such car; kept as the save keeps it, changed again after as any car's
+void SpeedtestLook(X86Context& ctx, uint32_t table) {
+    constexpr uint32_t kSpeedtest = 0x4C23EB8B, kPresetName = 0x3D975C, kCustomStart = 0xFA0;
+    static bool done = false;
+    if (!game::Opt().speedtest_look) {
+        done = false;
+        return;
+    }
+    if (done) return;
+    done = true;
+    const uint32_t hash = kernel::CallGuest(ctx, 0x157E40, {kPresetName});
+    const uint32_t preset = kernel::CallGuest(ctx, 0x24FED0, {hash});
+    if (!preset) {
+        LOGR("speedtest: the preset M3GTRCAREERSTART not found");
+        return;
+    }
+    uint32_t given = 0;
+    for (uint32_t i = 0; i < kEntries; i++) {
+        const uint32_t entry = table + i * kEntry;
+        if (kernel::R32(entry) == kEmpty || kernel::R32(entry + kVehicle) != kSpeedtest) continue;
+        const uint8_t slot = *static_cast<uint8_t*>(kernel::HostPtr(entry + kCustomization));
+        if (slot == kNoSlot || slot > 0x4B) continue;
+        const uint32_t ecx = ctx.ecx;
+        ctx.ecx = table + kCustomStart + slot * kCustomizationSize;
+        kernel::CallGuest(ctx, 0x126C50, {preset});
+        ctx.ecx = ecx;
+        given++;
+    }
+    static bool told = false;
+    if (given || !told)
+        LOGR("speedtest: the career start M3's looks given to %u car(s) (preset %08X, the car %08X's)", given, preset,
+             kernel::R32(preset + 0x50));
+    told = true;
+    if (!given) done = false;  // none bought yet: again when one is
+}
+
 // game thread, at each present
 void ModCarsFrame(X86Context& ctx) {
+    {
+        uint32_t db = kernel::R32(kFeDatabase);
+        uint32_t profile = db && mem::IsCommitted(db + kProfile) ? kernel::R32(db + kProfile) : 0;
+        static uint32_t looks = 0;
+        if (profile && mem::IsCommitted(profile + kPlayerCarDb + 0x8728 + 0x38 * 25) && kernel::R32(profile + kPlayerCarDb) != kEmpty &&
+            ++looks % 60 == 0)
+            SpeedtestLook(ctx, profile + kPlayerCarDb);
+    }
     const std::vector<Car>& cars = Cars();
     const std::vector<uint32_t>& removed = RemovedCars();
     if (cars.empty() && removed.empty()) return;
