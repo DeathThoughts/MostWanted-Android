@@ -163,7 +163,6 @@ void SpeedtestReset(uint32_t table) {
         return;
     }
     if (done) return;
-    done = true;
     uint32_t reset = 0;
     for (uint32_t i = 0; i < kEntries; i++) {
         const uint32_t entry = table + i * kEntry;
@@ -175,6 +174,15 @@ void SpeedtestReset(uint32_t table) {
         std::memset(c + 0x116, 0, 0x194 - 0x116);
         reset++;
     }
+    // the menu can turn it on before the career is loaded: keep looking until a Speedtest is found
+    static bool told = false;
+    if (reset == 0) {
+        if (!told) LOGR("speedtest: no Speedtest in the career yet, still looking");
+        told = true;
+        return;
+    }
+    done = true;
+    told = false;
     LOGR("speedtest: the looks of %u car(s) reset", reset);
 }
 
