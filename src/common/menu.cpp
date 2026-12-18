@@ -278,7 +278,7 @@ enum RowId { kRenderResolution, kMaxFps, kVsync, kFpsCounter, kAniso, kAudioOutp
              kSubStyle, kSubSize, kSubBackground, kSubPosition, kSubOutline, kSubNames, kSubColors, kCheatHeatCap,
              kCheatHeatRate, kCheatNoRevLimiter, kCheatAllCars, kCheatHeatForce, kCheatNoFlats,
              kCheatInstantShift, kCheatNosBoost, kCheatNeverBusted,
-             kCheatQuickReverse, kCheatAnySpeed, kCheatCrashMass, kM3SpeedtestLook };
+             kCheatQuickReverse, kCheatAnySpeed, kCheatCrashMass, kCheatMarkers, kM3SpeedtestLook };
 
 using rows::Kind;
 using rows::Row;
@@ -362,6 +362,7 @@ constexpr Row kCheatRows[] = {
     {Kind::Value, kCheatQuickReverse, "REVERSE TO FIRST AT ANY SPEED"},
     {Kind::Value, kCheatAnySpeed, "NITRO AND SPEEDBREAKER AT ANY SPEED"},
     {Kind::Value, kCheatCrashMass, "CAR WEIGHT IN CRASHES"},
+    {Kind::Value, kCheatMarkers, "UNLIMITED JUNKMAN PARTS AND MARKERS"},
     {Kind::Value, kM3SpeedtestLook, "M3 SPEEDTEST: CAREER START LOOK"},
     {Kind::Value, kCheatAllCars, "ALL CARS IN CAR LOT (NEW SAVE)"},
 };
@@ -443,6 +444,7 @@ bool* ToggleFlag(Settings& s, int id) {
         case kCheatNoRevLimiter: return &o.cheat_no_rev_limiter;
         case kCheatAllCars: return &o.cheat_all_cars;
         case kCheatNoFlats: return &o.cheat_no_flats;
+        case kCheatMarkers: return &o.cheat_markers;
         case kCheatInstantShift: return &o.cheat_instant_shift;
         case kCheatNeverBusted: return &o.cheat_never_busted;
         case kCheatQuickReverse: return &o.cheat_quick_reverse;
@@ -652,6 +654,7 @@ void RestoreDefaults(int page) {
         o.cheat_no_rev_limiter = none.cheat_no_rev_limiter;
         o.cheat_all_cars = none.cheat_all_cars;
         o.cheat_no_flats = none.cheat_no_flats;
+        o.cheat_markers = none.cheat_markers;
         o.cheat_instant_shift = none.cheat_instant_shift;
         o.cheat_never_busted = none.cheat_never_busted;
         o.cheat_quick_reverse = none.cheat_quick_reverse;

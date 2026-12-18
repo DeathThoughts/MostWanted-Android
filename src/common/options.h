@@ -61,6 +61,7 @@ struct Options {
     uint32_t cheat_heat_force = 0;    // every pursuit starts at this heat level (0 the game's), src/game/game.cpp
     uint32_t cheat_heat_rate = 1;     // the career's heat rate times this, the same
     bool cheat_no_flats = false;
+    bool cheat_markers = false;        // junkman and other markers never used up, one of each kind given when none, src/game/game.cpp
     bool cheat_never_busted = false;
     bool cheat_quick_reverse = false;  // reverse to first at any speed, src/game/game.cpp
     bool cheat_any_speed = false;

@@ -941,6 +941,41 @@ X86_FUNC(sub_001EDEE0) {
     ctx.esp += 8;  // ret 0x04
 }
 
+// The career's markers (the junkman's parts and the others the safehouse lists, MARKER_NUM_%d at 0x2978CF): FEMarkerManager
+// at 0x48F760, 63 records of 12 bytes from its +0 (the kind, a parameter, 1 when owned). 0x12C720 adds one (thiscall,
+// kind and parameter, ret 8), 0x12C760 uses one up (the same; the record cleared), 0x12CA00 counts the owned (the same;
+// a parameter of 0 counts kind 0xE's of any). UNLIMITED JUNKMAN PARTS AND MARKERS: none used up, and a kind counted
+// at none given one, so each can be used at once and again
+X86_EXTERN_FUNC(__imp__sub_0012C760);
+X86_FUNC(sub_0012C760) {
+    if (!game::Opt().cheat_markers || ctx.ecx != 0x48F760) return __imp__sub_0012C760(ctx, base);
+    static std::atomic<uint32_t> logged{0};
+    if (logged.fetch_add(1) < 10)
+        LOGR("markers: kind %u (%u) kept, not used up", kernel::R32(ctx.esp + 4), kernel::R32(ctx.esp + 8));
+    ctx.eax = 1;
+    ctx.esp += 12;  // ret 0x08
+}
+
+X86_EXTERN_FUNC(__imp__sub_0012CA00);
+X86_FUNC(sub_0012CA00) {
+    const uint32_t self = ctx.ecx, kind = kernel::R32(ctx.esp + 4), param = kernel::R32(ctx.esp + 8);
+    __imp__sub_0012CA00(ctx, base);
+    static thread_local bool inside = false;  // the count again below comes back here; a full list adds none
+    if (inside || !game::Opt().cheat_markers || self != 0x48F760 || ctx.eax != 0 || kind == 0 || kind > 0x40) return;
+    inside = true;
+    const uint32_t ecx = ctx.ecx;
+    ctx.ecx = self;
+    kernel::CallGuest(ctx, 0x12C720, {kind, param});
+    ctx.ecx = self;
+    kernel::CallGuest(ctx, 0x12CA00, {kind, param});
+    const uint32_t now = ctx.eax;
+    inside = false;
+    ctx.ecx = ecx;
+    ctx.eax = now;
+    static std::atomic<uint32_t> logged{0};
+    if (logged.fetch_add(1) < 20) LOGR("markers: kind %u (%u) given, %u now", kind, param, now);
+}
+
 // the pursued car's task handler (0x3EAF0, thiscall, ret 8): on its bust task it adds the bust meter's rate (+0xF8,
 // set from the frame's time at 0x3F3B7 and on, below 0 while getting away) to the meter (+0xF4, at least 0), and on
 // another (0x3F49D) a meter above 5 seconds busts the car (+0x100 set, MPerpBusted 0x14CF0 posted). NEVER BUSTED keeps

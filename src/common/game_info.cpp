@@ -123,6 +123,7 @@ const app::GameInfo app::kGame = {
                 {"cheat_no_rev_limiter", &game::Opt().cheat_no_rev_limiter, nullptr},
                 {"cheat_all_cars", &game::Opt().cheat_all_cars, nullptr},
                 {"cheat_no_flats", &game::Opt().cheat_no_flats, nullptr},
+                {"cheat_markers", &game::Opt().cheat_markers, nullptr},
                 {"cheat_instant_shift", &game::Opt().cheat_instant_shift, nullptr},
                 {"cheat_never_busted", &game::Opt().cheat_never_busted, nullptr},
                 {"cheat_quick_reverse", &game::Opt().cheat_quick_reverse, nullptr},
