@@ -653,6 +653,50 @@ float GuestF32(uint32_t va) {
 
 namespace game {
 void DragShiftFrame(X86Context& ctx) {
+    // M3 gear audit: read-only, local player only, throttled. Does not change any gear.
+    if (Racing()) {
+        static uint64_t next_probe_ms = 0;
+        const uint64_t now = SteadyMs();
+        if (now >= next_probe_ms) {
+            next_probe_ms = now + 2000;
+            const uint32_t list = kernel::R32(kPlayers);
+            const uint32_t player = kernel::R32(kPlayerCount) && list && mem::IsCommitted(list)
+                ? kernel::R32(list) : 0;
+            const uint32_t object = player && mem::IsCommitted(player + 4) ? kernel::R32(player + 4) : 0;
+            if (object && mem::IsCommitted(object)) {
+                const X86Context saved = ctx;
+                ctx.ecx = object;
+                const uint32_t tr = kernel::CallGuest(ctx, kFindInterface, {kITransmission});
+                ctx = saved;
+                if (tr && mem::IsCommitted(tr)) {
+                    const uint32_t vt = kernel::R32(tr);
+                    if (vt && mem::IsCommitted(vt + 0xC)) {
+                        const uint32_t top = kernel::R32(vt + 8);
+                        const uint32_t shift = kernel::R32(vt + 0xC);
+                        // These are the three top-gear accessors verified in the supported XBE.
+                        const uint32_t off = top == 0x1FECB0 ? 0xA8 :
+                                             top == 0x1FED20 ? 0xA4 :
+                                             top == 0x1F3B30 ? 0x114 : 0;
+                        LOGI("gear11 probe: player=%08x tr=%08x vt=%08x top=%08x shift=%08x",
+                             player, tr, vt, top, shift);
+                        if (off && mem::IsCommitted(tr + off + 3)) {
+                            const uint32_t a = kernel::R32(tr + off);
+                            if (a && mem::IsCommitted(a) && mem::IsCommitted(a + 131)) {
+                                const uint32_t h = kernel::R32(a);
+                                const uint32_t e = kernel::R32(a + 0x40);
+                                LOGI("gear11 probe: layout=%08x ratio room/count=%u/%u efficiency room/count=%u/%u final=%.3f",
+                                     a, h & 0xFFFF, h >> 16, e & 0xFFFF, e >> 16, GuestF32(a + 0x80));
+                                if ((h & 0xFFFF) == 9 && (h >> 16) <= 9)
+                                    LOGI("gear11 probe: ratio slots %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f",
+                                         GuestF32(a+8), GuestF32(a+12), GuestF32(a+16), GuestF32(a+20),
+                                         GuestF32(a+24), GuestF32(a+28), GuestF32(a+32), GuestF32(a+36), GuestF32(a+40));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     if (!Opt().cheat_drag_shift || !Racing()) return;
     uint32_t list = kernel::R32(kPlayers);
     uint32_t player = kernel::R32(kPlayerCount) && list ? kernel::R32(list) : 0;
