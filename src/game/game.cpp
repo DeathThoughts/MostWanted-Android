@@ -677,17 +677,17 @@ void DragShiftFrame(X86Context& ctx) {
                         const uint32_t off = top == 0x1FECB0 ? 0xA8 :
                                              top == 0x1FED20 ? 0xA4 :
                                              top == 0x1F3B30 ? 0x114 : 0;
-                        LOGI("gear11 probe: player=%08x tr=%08x vt=%08x top=%08x shift=%08x",
+                        LOGR("gear11 probe: player=%08x tr=%08x vt=%08x top=%08x shift=%08x",
                              player, tr, vt, top, shift);
                         if (off && mem::IsCommitted(tr + off + 3)) {
                             const uint32_t a = kernel::R32(tr + off);
                             if (a && mem::IsCommitted(a) && mem::IsCommitted(a + 131)) {
                                 const uint32_t h = kernel::R32(a);
                                 const uint32_t e = kernel::R32(a + 0x40);
-                                LOGI("gear11 probe: layout=%08x ratio room/count=%u/%u efficiency room/count=%u/%u final=%.3f",
+                                LOGR("gear11 probe: layout=%08x ratio room/count=%u/%u efficiency room/count=%u/%u final=%.3f",
                                      a, h & 0xFFFF, h >> 16, e & 0xFFFF, e >> 16, GuestF32(a + 0x80));
                                 if ((h & 0xFFFF) == 9 && (h >> 16) <= 9)
-                                    LOGI("gear11 probe: ratio slots %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f",
+                                    LOGR("gear11 probe: ratio slots %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f",
                                          GuestF32(a+8), GuestF32(a+12), GuestF32(a+16), GuestF32(a+20),
                                          GuestF32(a+24), GuestF32(a+28), GuestF32(a+32), GuestF32(a+36), GuestF32(a+40));
                             }
@@ -967,8 +967,7 @@ X86_FUNC(sub_0012CA00) {
     ctx.ecx = self;
     kernel::CallGuest(ctx, 0x12C720, {kind, param});
     ctx.ecx = self;
-    kernel::CallGuest(ctx, 0x12CA00, {kind, param});
-    const uint32_t now = ctx.eax;
+    const uint32_t now = kernel::CallGuest(ctx, 0x12CA00, {kind, param});  // its result: CallGuest puts eax back
     inside = false;
     ctx.ecx = ecx;
     ctx.eax = now;
